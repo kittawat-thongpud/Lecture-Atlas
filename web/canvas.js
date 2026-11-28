@@ -1213,11 +1213,13 @@
   function equationImage(source, color, readySvg) {
     const key = JSON.stringify([source, color]);
     if (equationImages.has(key) && !readySvg) return equationImages.get(key);
-    const entry = { image: null };
+    let finish;
+    const entry = { image: null, ready: new Promise(resolve => { finish = resolve; }) };
     equationImages.set(key, entry);
     const render = (svg) => {
-      if (!svg) return;
+      if (!svg) { finish(); return; }
       const image = new Image();
+      image.onerror = finish;
       const drawing = svg.cloneNode(true);
       const { width, height } = svg.viewBox.baseVal;
       const scale = 1200 / Math.max(width, height);
@@ -1227,6 +1229,7 @@
       drawing.removeAttribute('style');
       image.onload = () => {
         entry.image = image;
+        finish();
         retainedInk = null;
         if (screen === 'canvas' && !equationRedrawFrame) {
           equationRedrawFrame = requestAnimationFrame(() => {
@@ -1238,7 +1241,7 @@
       image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(drawing));
     };
     if (readySvg) render(readySvg);
-    else loadMathRenderer().then((math) => render(equationSvg(math, source))).catch(() => {});
+    else loadMathRenderer().then((math) => render(equationSvg(math, source))).catch(finish);
     return entry;
   }
 
@@ -1849,8 +1852,9 @@
     find('[data-action="context-delete"]').hidden = !count;
     find('[data-action="context-properties"]').hidden = !selectedStrokes.some(editableInk);
     find('[data-action="context-recognize"]').disabled = !selectedStrokes.some((stroke) => !stroke.object);
-    find('[data-action="context-equation"]').disabled = !equationSources().length;
     const item = count === 1 ? selectedStrokes[0] : null;
+    find('[data-action="context-equation"]').disabled = !equationSources().length;
+    find('.lui-equation-action-label').textContent = item?.object === 'equation' ? 'Edit equation' : 'Convert to Equation';
     find('[data-action="context-edit-image"]').hidden = item?.object !== 'image';
     find('[data-action="context-create-image"]').hidden = !selectedStrokes.some(editableInk);
     setPanel('context');
@@ -2508,17 +2512,19 @@
     }
   }
 
-  function openEquationDialog() {
-    const strokes = equationSources();
-    if (!strokes.length) return;
-    const bounds = pointBounds(strokes.flatMap((stroke) => stroke.points));
-    const editing = strokes[0].object === 'equation';
-    const masks = subsequentErasures(history(), strokes);
-    const useInk2Tex = ink2TexPreview && !editing;
-    const source = useInk2Tex ? '' : suggestEquation(strokes, masks);
-    equationEdit = { key: inkKey(), strokes, bounds, userEdited: false };
-    find('.lui-equation-hint').textContent = editing ? 'Edit the LaTeX source.'
-      : source.includes('?') ? 'Review the suggested LaTeX. Replace each ? with the intended symbol.'
+  function openEquationDialog(strokes, target = null) {
+    if (equationDialog.open || (target ? target.key !== inkKey() : !strokes.length)) return;
+    const original = strokes.length === 1 && strokes[0].object === 'equation' ? strokes[0] : null;
+    const converting = !target && !original;
+    const masks = converting ? subsequentErasures(history(), strokes) : null;
+    const useInk2Tex = converting && ink2TexPreview;
+    const source = original ? original.source : converting && !useInk2Tex ? suggestEquation(strokes, masks) : '';
+    equationEdit = { key: inkKey(), strokes, original, target, userEdited: false };
+    find('#lui-equation-title').textContent = original ? 'Edit equation' : target ? 'Insert equation' : 'Convert to Equation';
+    find('[data-action="confirm-equation"]').textContent = original ? 'Apply' : target ? 'Insert' : 'Replace selection';
+    const hint = find('.lui-equation-hint');
+    hint.hidden = !converting;
+    hint.textContent = source.includes('?') ? 'Review the suggested LaTeX. Replace each ? with the intended symbol.'
       : source ? 'Review or edit the suggested LaTeX.' : 'Enter the LaTeX for the selected ink.';
     equationInput.value = source;
     find('.lui-equation-preview').replaceChildren();
@@ -2532,26 +2538,38 @@
   function confirmEquation() {
     const source = latexSource(equationInput.value);
     if (!equationEdit || equationPreview?.source !== source) return;
-    const { key, strokes, bounds } = equationEdit;
+    const { key, strokes, original, target } = equationEdit;
     const entries = boardInk.get(key) || [];
-    if (!strokes.every((stroke) => entries.includes(stroke))) return;
+    if (key !== inkKey() || !strokes.every(stroke => entries.includes(stroke))) return;
+    if (source === original?.source) { equationDialog.close(); return; }
     const { svg } = equationPreview;
-    const geometry = svg.viewBox.baseVal;
-    const fontSize = clamp(bounds.height * canvasSize.height * .64, 17, 28);
-    const size = clamp(geometry.height / 1000 * fontSize + 10, 28, 160);
-    const width = geometry.width / geometry.height * (size - 8) + 8;
-    const equation = {
-      tool: 'pen', object: 'equation', source, width: 1, opacity: 100, color: strokes[0].color,
-      rotation: strokes[0].object === 'equation' ? strokes[0].rotation || 0 : 0,
-      points: itemBox({ x: bounds.left, y: bounds.top }, width, size)
-    };
-    const selection = new Set(strokes);
-    const last = entries.findLastIndex((stroke) => selection.has(stroke));
-    const next = entries.flatMap((stroke, i) => i === last ? [equation] : selection.has(stroke) ? [] : [stroke]);
+    let equation;
+    if (original) {
+      equation = { ...original, source };
+    } else {
+      const bounds = strokes.length ? pointBounds(strokes.flatMap(stroke => stroke.points)) : null;
+      const fontSize = bounds ? clamp(bounds.height * canvasSize.height * .64, 17, 28) : defaultTextFormat.fontSize;
+      const geometry = svg.viewBox.baseVal;
+      const height = clamp(geometry.height / 1000 * fontSize + 10, 28, 160);
+      const width = geometry.width / geometry.height * (height - 8) + 8;
+      equation = {
+        tool: 'pen', object: 'equation', source, width: 1, opacity: 100, color: strokes[0]?.color ?? inkColorFor('pen'),
+        points: itemBox(target || {x: bounds.left, y: bounds.top}, width, height)
+      };
+    }
+    let next;
+    if (target) {
+      selectInsertedItem(target);
+      next = [...entries, equation];
+    } else {
+      const selection = new Set(strokes);
+      const last = entries.findLastIndex(stroke => selection.has(stroke));
+      next = entries.flatMap((stroke, i) => i === last ? [equation] : selection.has(stroke) ? [] : [stroke]);
+    }
     equationImage(source, paletteColor(equation.color), svg);
     commitBoardEdit(key, next, [equation]);
     equationDialog.close();
-    boardStatus('Equation placed');
+    boardStatus(original ? 'Equation updated' : 'Equation placed');
   }
 
   const graphemeSegments = new Intl.Segmenter();
@@ -2617,9 +2635,12 @@
     return highlighter;
   }
 
-  function selectAtPoint(event, editSelectedText = false) {
+  function selectAtPoint(event, editSelected = false) {
     const item = canvasItemAt(pixels(readInkPoint(event, world.getBoundingClientRect())));
-    if (item && editSelectedText && item === selectedTextBox()) return openInlineText({ key: inkKey() }, item);
+    if (editSelected && item && selectedStrokes.length === 1 && selectedStrokes[0] === item) {
+      if (item.object === 'text') return openInlineText({ key: inkKey() }, item);
+      if (item.object === 'equation') return openEquationDialog([item]);
+    }
     if (!item) return clearBoardSelection();
     setBoardSelection([item]);
     paintSelection();
@@ -5194,7 +5215,11 @@
       recognizeSelection();
       setPanel(null);
     }
-    if (action === 'context-equation') openEquationDialog();
+    if (action === 'context-equation') openEquationDialog(equationSources());
+    if (action === 'board-insert-equation' || action === 'context-insert-equation') {
+      finishInk();
+      openEquationDialog([], action === 'board-insert-equation' ? boardInsertionAnchor() : contextAnchor);
+    }
     if (action === 'cancel-equation') equationDialog.close();
     if (action === 'confirm-equation') confirmEquation();
     if (action === 'context-insert-text' || action === 'board-insert-text') {
@@ -5392,8 +5417,10 @@
     }
   });
   equationDialog.addEventListener('close', () => {
-    equationEdit = equationPreview = null;
-    equationRenderVersion++;
+    if (!equationDialog.open) {
+      equationEdit = equationPreview = null;
+      equationRenderVersion++;
+    }
   });
   inlineTextInput.addEventListener('input', renderInlineText);
   textFont.addEventListener('change', () => changeTextFormat({ font: normalizeTextFont(textFont.value) }));
@@ -5526,9 +5553,9 @@
     details.previewSize = {width: size.width, height: size.height, scheme: document.documentElement.dataset.scheme};
     details.previewVersion = crypto.randomUUID();
   }
-  async function canvasPreview(details, entries, size, image = boardImages.get(details.background?.asset)?.image) {
+  async function canvasPreview(details, entries, size, image = boardImages.get(details.background?.asset)?.image, fullPage = false) {
     const { width, height } = size;
-    const scale = previewLongEdge / Math.max(width, height);
+    const scale = fullPage ? window.lectureOutput.rasterScale(width, height) : previewLongEdge / Math.max(width, height);
     const thumbnail = document.createElement('canvas');
     thumbnail.width = Math.max(1, Math.round(width * scale));
     thumbnail.height = Math.max(1, Math.round(height * scale));
@@ -5595,7 +5622,7 @@
       if (stroke.object) paintObject(stroke, target, size, dark);
       else {
         // Retain a continuous hairline at the gallery's display scale.
-        const visible = { ...stroke, width: Math.max(stroke.width, Math.max(width, height) / 180) };
+        const visible = fullPage ? stroke : { ...stroke, width: Math.max(stroke.width, Math.max(width, height) / 180) };
         paintSegments(visible, target, size, dark);
         for (const mask of masks) {
           paintSegments({ ...mask, tool: 'erase', color: 'Graphite' }, layerContext, size, dark);
@@ -5610,7 +5637,8 @@
     const photo = image || entries.some(item => item.object === 'image');
     const blob = await new Promise((resolve, reject) => thumbnail.toBlob(
       value => value ? resolve(value) : reject(new Error('Canvas preview encoding failed')),
-      photo ? 'image/webp' : 'image/png', .95));
+      photo && !fullPage ? 'image/webp' : 'image/png', .95));
+    if (fullPage) return blob;
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result);
@@ -5742,6 +5770,30 @@
 
   window.lectureUI.chooseColor = (trigger, color, callback, title) => openColorPicker(trigger, color, null, callback, title);
   window.lectureUI.paperAssets = { import: readGalleryImage, data: id => boardImages.get(id)?.data, release: id => boardImages.delete(id) };
+  function canvasOutput() {
+    finishCanvasPropertyEdit();
+    persistVisibleCanvas();
+    const pages = deck.pages;
+    const size = {width: world.clientWidth, height: world.clientHeight};
+    return {
+      kind: 'canvas', title: deck.document.name, count: pages.length, current: pages.indexOf(deck.current) + 1,
+      async page(number) {
+        const details = pages[number - 1];
+        const entries = boardInk.get(deck.key(details)) || [];
+        const view = details.previewSize || size;
+        const resolution = paperResolution(details.page, view.width, view.height);
+        const dark = details.paperColor ? isDarkColor(details.paperColor) : document.documentElement.dataset.scheme === 'dark';
+        const images = [details.background?.asset, ...entries.map(stroke => stroke.asset)].filter(Boolean);
+        await Promise.all([
+          ...images.map(key => boardImages.get(key)?.ready),
+          ...entries.filter(stroke => stroke.object === 'equation').map(stroke => equationImage(stroke.source, paletteColor(stroke.color, dark)).ready)
+        ]);
+        const blob = await canvasPreview(details, entries, resolution, undefined, true);
+        return {blob, ...window.lectureOutput.paperPoints(resolution, details.page)};
+      }
+    };
+  }
+  boardMenu.lastElementChild.before(...window.lectureOutput.buttons(canvasOutput, () => setPanel(null)));
   window.lectureCanvas = {
     onScreen, catalog: canvasCatalog, leave: leaveCanvas,
     async create(folderId = null) {

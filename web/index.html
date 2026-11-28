@@ -235,6 +235,7 @@
         </section>
         <section id="lui-insert-menu" class="lui-board-menu lui-insert-menu" aria-label="Insert menu" hidden>
           <button type="button" class="lui-quiet" data-action="board-insert-text"><span data-art="text" aria-hidden="true"></span>Insert text</button>
+          <button type="button" class="lui-quiet" data-action="board-insert-equation"><span class="lui-action-art" data-art="equation" aria-hidden="true"></span>Insert equation</button>
           <button type="button" class="lui-quiet" data-action="board-insert-image"><span data-art="gallery" aria-hidden="true"></span>Insert image</button>
           <button type="button" class="lui-quiet" data-action="board-insert-shape"><span data-art="shape" aria-hidden="true"></span>Insert shape</button>
           <button type="button" class="lui-quiet" data-action="board-insert-pdf"><span data-art="pdf" aria-hidden="true"></span>Insert PDF</button>
@@ -274,12 +275,13 @@
         <button type="button" data-action="context-delete" data-shortcut-hint="canvas.delete" hidden><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Delete<kbd aria-hidden="true"></kbd></button>
         <hr>
         <button type="button" data-action="context-recognize"><span class="lui-action-art" data-art="scan" aria-hidden="true"></span>Pattern recognition</button>
-        <button type="button" data-action="context-equation"><span class="lui-action-art" data-art="equation" aria-hidden="true"></span>Convert to Equation</button>
+        <button type="button" data-action="context-equation"><span class="lui-action-art" data-art="equation" aria-hidden="true"></span><span class="lui-equation-action-label">Convert to Equation</span></button>
         <button type="button" data-action="context-edit-image" hidden><span data-art="crop" aria-hidden="true"></span>Edit image</button>
         <button type="button" data-action="context-create-image" hidden><span data-art="gallery" aria-hidden="true"></span>Create image from selection</button>
         <hr>
         <button type="button" data-action="context-shapes" aria-expanded="false"><span data-art="shape" aria-hidden="true"></span>Insert shape<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
         <button type="button" data-action="context-insert-text"><span data-art="text" aria-hidden="true"></span>Insert text</button>
+        <button type="button" data-action="context-insert-equation"><span class="lui-action-art" data-art="equation" aria-hidden="true"></span>Insert equation</button>
         <button type="button" data-action="context-image"><span data-art="gallery" aria-hidden="true"></span>Insert image</button>
       </div>
       <div class="lui-shape-options" hidden>
@@ -420,7 +422,7 @@
         <button type="button" data-config-view="drawing" aria-pressed="false">Drawing</button>
         <button type="button" data-config-view="text" aria-pressed="false">Text</button>
       </div>
-      <div class="lui-page-config-pane">
+      <div class="lui-config-pane lui-page-config-pane">
         <div class="lui-page-config-grid">
           <section class="lui-page-config-fields" aria-label="Paper settings">
             <label for="lui-config-board-name">Canvas name</label>
@@ -476,17 +478,21 @@
         </div>
         <p class="lui-error lui-page-error" role="alert" hidden></p>
       </div>
-      <section class="lui-drawing-config-pane" aria-label="Drawing settings" hidden>
-        <label class="lui-option-check lui-pen-only-option"><input id="lui-pen-only" type="checkbox" aria-describedby="lui-pen-only-help" disabled> Draw with pen only</label>
-        <p id="lui-pen-only-help" aria-live="polite"></p>
-        <label class="lui-option-check"><input id="lui-shape-recognition" type="checkbox"> Pattern recognition</label>
-        <div class="lui-recognition-timing" hidden>
-          <div class="lui-config-field"><label for="lui-hold-time">Hold time</label><output for="lui-hold-time">0.8 s</output><input id="lui-hold-time" type="range" min="300" max="2500" step="100" value="800"></div>
-          <p>Hold the tip still after drawing a shape.</p>
+      <section class="lui-config-pane lui-drawing-config-pane" aria-label="Drawing settings" hidden>
+        <div class="lui-drawing-option">
+          <label class="lui-option-check lui-pen-only-option"><input id="lui-pen-only" type="checkbox" aria-describedby="lui-pen-only-help" disabled> Draw with pen only</label>
+          <p id="lui-pen-only-help" aria-live="polite"></p>
         </div>
-        <output class="lui-recognition-result" hidden></output>
+        <div class="lui-drawing-option">
+          <label class="lui-option-check"><input id="lui-shape-recognition" type="checkbox"> Pattern recognition</label>
+          <div class="lui-recognition-timing" hidden>
+            <div class="lui-config-field"><label for="lui-hold-time">Hold time</label><output for="lui-hold-time">0.8 s</output><input id="lui-hold-time" type="range" min="300" max="2500" step="100" value="800"></div>
+            <p>Hold the tip still after drawing a shape.</p>
+          </div>
+          <output class="lui-recognition-result" hidden></output>
+        </div>
       </section>
-      <section class="lui-default-text-settings" aria-label="Default text format" hidden>
+      <section class="lui-config-pane lui-default-text-settings" aria-label="Default text format" hidden>
         <h3>Default text format</h3>
         <div class="lui-editor-fields">
           <div><label for="lui-default-text-font">Font</label><select id="lui-default-text-font"></select></div>
@@ -525,6 +531,16 @@
     </div>
   </dialog>
 
+  <dialog id="document-output" class="lui-dialog" aria-labelledby="output-title">
+    <form class="lui-notebook-form">
+      <h2 id="output-title">Export</h2><p class="lo-title"></p>
+      <label>File format<select name="format" aria-label="File format"></select></label>
+      <label>Pages<select name="pages" aria-label="Pages"><option value="all">All pages</option><option value="current">Current page</option><option value="range">Page range</option></select></label>
+      <div class="lo-range"><label>First page<input name="first" type="number" step="1" required></label><label>Last page<input name="last" type="number" step="1" required></label></div>
+      <p role="status" aria-live="polite"></p>
+      <div class="lui-dialog-actions"><button type="button" class="lui-quiet" data-output-cancel>Cancel</button><button type="submit" class="lui-primary">Export</button></div>
+    </form>
+  </dialog>
   <span class="lui-sr" aria-live="polite"></span>
 </div>
 <script src="shortcuts.js"></script>
@@ -534,6 +550,7 @@
 <script src="paper.js"></script>
 <script src="page-runtime.js"></script>
 <script src="core-ui.js"></script>
+<script src="document-output.js"></script>
 <script src="previews.js"></script>
 <script src="html-engine.js"></script>
 <script src="paper-dialog.js"></script>

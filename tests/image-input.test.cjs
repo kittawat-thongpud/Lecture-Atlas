@@ -44,7 +44,7 @@ test('Canvas keeps insert commands in the dedicated menu at desktop and phone wi
     await action(page, 'insert-menu').click();
     const insert = page.getByRole('region', { name: 'Insert menu' });
     assert.deepEqual(await insert.getByRole('button').allTextContents(),
-      ['Insert text', 'Insert image', 'Insert shape', 'Insert PDF']);
+      ['Insert text', 'Insert equation', 'Insert image', 'Insert shape', 'Insert PDF']);
     await insert.getByRole('button', { name: 'Insert shape' }).click();
     await action(page, 'context-shape-back').click();
     assert.equal(await action(page, 'board-insert-shape').evaluate(node => node === document.activeElement), true);

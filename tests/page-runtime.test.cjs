@@ -20,6 +20,82 @@ async function create(page, name) {
   await button(page, name).click();
 }
 
+test('Canvas inserts and edits LaTeX, preserves the selected object and restores it after reload', async t => {
+  const page = await workspace(t);
+  await create(page, 'New Canvas');
+  await page.locator('[data-action="insert-menu"]').click();
+  await button(page, 'Insert equation').click();
+  const dialog = page.locator('.lui-equation-dialog');
+  const latex = dialog.getByLabel('LaTeX', {exact:true});
+  assert(await dialog.getByRole('button', {name:'Insert', exact:true}).isDisabled());
+  await latex.fill('\\frac{');
+  await page.waitForFunction(() => document.querySelector('#lui-equation-text').getAttribute('aria-invalid') === 'true');
+  const initial = 'E = mc^2', revised = '\\frac{a}{b}';
+  await latex.fill(initial);
+  await latex.press('Control+a');
+  await latex.press('Control+c');
+  await latex.fill('');
+  await latex.press('Control+v');
+  assert.equal(await latex.inputValue(), initial);
+  await dialog.getByRole('button', {name:'Insert', exact:true}).click();
+  const frame = page.getByRole('main').locator('.lui-selection-frame');
+  await frame.waitFor();
+  const center = async () => {
+    const b = await frame.boundingBox();
+    return {x:b.x + b.width / 2, y:b.y + b.height / 2};
+  };
+  const position = await center();
+  await page.mouse.click(position.x, position.y);
+  await dialog.getByRole('heading', {name:'Edit equation'}).waitFor();
+  assert.equal(await latex.inputValue(), initial);
+  await latex.fill('discarded');
+  await dialog.getByRole('button', {name:'Cancel'}).click();
+  await page.mouse.click(position.x, position.y, {button:'right'});
+  await button(page, 'Edit equation').click();
+  assert.equal(await latex.inputValue(), initial);
+  await latex.fill(revised);
+  await dialog.getByRole('button', {name:'Apply'}).click();
+  assert.deepEqual(await center(), position);
+  const read = async () => {
+    await page.locator('[data-action="leave-board"]').click();
+    const state = await page.evaluate(() => window.lectureCanvasStorage.read());
+    return state.ink.flatMap(([, strokes]) => strokes).filter(item => item.object === 'equation');
+  };
+  const saved = await read();
+  assert.deepEqual(saved.map(eq => eq.source), [revised]);
+  await page.reload();
+  await page.getByRole('button', {name:/^Untitled canvas /}).click();
+  await page.mouse.click(position.x, position.y, {button:'right'});
+  await button(page, 'Edit equation').click();
+  assert.equal(await latex.inputValue(), revised);
+  await latex.fill(initial);
+  await dialog.getByRole('button', {name:'Apply'}).click();
+  await button(page, 'Undo').click();
+  assert.deepEqual((await read()).map(eq => eq.source), [revised]);
+});
+
+test('configuration tabs share a stationary frame and actions while the active pane can scroll', async t => {
+  const page = await workspace(t);
+  await create(page, 'New Canvas');
+  await button(page, 'Canvas menu').click();
+  await button(page, 'Configuration').click();
+  const dialog = page.getByRole('dialog', {name:'Canvas configuration'});
+  for (const size of [{width:1024,height:760}, {width:360,height:640}, {width:740,height:360}]) {
+    await page.setViewportSize(size);
+    const measurements = () => Promise.all([dialog.boundingBox(), dialog.locator('.lui-configuration-tabs').boundingBox(),
+      dialog.getByRole('button', {name:'Apply'}).boundingBox()]);
+    const initial = await measurements();
+    for (const tab of ['Drawing','Text','Page']) {
+      await dialog.getByRole('button', {name:tab,exact:true}).click();
+      assert.deepEqual(await measurements(), initial);
+    }
+    const pane = dialog.locator('.lui-page-config-pane');
+    const scrolled = await pane.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
+    if (size.width < 500 || size.height < 400) assert(scrolled > 0);
+    assert.deepEqual(await measurements(), initial);
+  }
+});
+
 async function setPaperSize(page, kind, width, height) {
   if (kind === 'Canvas') await button(page, 'Canvas menu').click();
   else await page.getByLabel('Document menu').click();
@@ -427,12 +503,15 @@ for (const kind of ['Board','Canvas']) test(kind + ' shows handle measurements o
   const mouse = page.mouse;
   const center = r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
   const pivot = center(await frame.boundingBox());
-  const start = center(await button(page, 'Drag to rotate selection').boundingBox());
+  const rotate = button(page, 'Drag to rotate selection');
+  assert.equal(await rotate.locator('span').evaluate(el => getComputedStyle(el).userSelect), 'none');
+  const start = center(await rotate.boundingBox());
   const right = { x: pivot.x + pivot.y - start.y, y: pivot.y };
   await mouse.move(start.x,start.y); await mouse.down();
   assert(await feedback.isHidden());
   await mouse.move(right.x,right.y);
   await feedback.waitFor();
+  assert.equal(await page.evaluate(() => getSelection().toString()), '');
   assert(Math.abs(parseFloat(await feedback.textContent()) - 90) <= 1);
   await feedback.waitFor({state:'hidden'});
   await mouse.move(right.x,right.y);

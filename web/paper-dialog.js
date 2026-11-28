@@ -27,7 +27,7 @@
     find('.lui-page-config-pane').hidden = view !== 'page';
     find('.lui-drawing-config-pane').hidden = view !== 'drawing';
     find('.lui-default-text-settings').hidden = view !== 'text';
-    boardConfigDialog.scrollTop = 0;
+    find('.lui-config-pane:not([hidden])').scrollTop = 0;
     if (view === 'page') renderPageConfiguration();
     pageConfig?.target.onView?.(view);
   }

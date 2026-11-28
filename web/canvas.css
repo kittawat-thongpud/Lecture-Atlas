@@ -208,10 +208,30 @@
   #lecture-app-ui .lui-notebook-form select { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; color: var(--ink); background: var(--paper); font: inherit; }
   #lecture-app-ui .lui-save-field { display: grid; gap: 5px; }
   #lecture-app-ui .lui-save-dialog { max-height: calc(100% - 30px); overflow: auto; }
-  #lecture-app-ui .lui-dialog.lui-board-config-dialog { width: min(650px, calc(100% - 24px)); max-height: calc(100% - 30px); overflow: auto; scroll-padding-bottom: 70px; }
-  #lecture-app-ui .lui-board-config-dialog:is([data-view="drawing"], [data-view="text"]) { width: min(490px, calc(100% - 24px)); }
-  #lecture-app-ui .lui-board-config-dialog .lui-notebook-form { padding-bottom: 0; }
-  #lecture-app-ui .lui-board-config-dialog .lui-dialog-actions { position: sticky; bottom: 0; z-index: 1; margin: 0 -24px; padding: 8px 24px 12px; background: var(--paper); border-top: 1px solid var(--line); }
+  #lecture-app-ui .lui-dialog.lui-board-config-dialog {
+    --config-gutter: clamp(14px, 3vw, 24px);
+    width: min(680px, calc(100% - 24px));
+    height: min(600px, calc(100dvh - 24px));
+    max-height: calc(100% - 24px);
+    overflow: hidden;
+  }
+  #lecture-app-ui .lui-board-config-dialog .lui-notebook-form {
+    display: flex; flex-direction: column; height: 100%; gap: 0;
+    padding: var(--config-gutter) 0 0;
+  }
+  #lecture-app-ui .lui-board-config-dialog :is(h2, .lui-configuration-tabs) {
+    flex: none; margin: 0 var(--config-gutter) 12px;
+  }
+  #lecture-app-ui .lui-board-config-dialog .lui-config-pane {
+    flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
+    align-content: start; padding: 4px var(--config-gutter) 16px;
+  }
+  #lecture-app-ui .lui-board-config-dialog .lui-dialog-actions {
+    flex: none; margin: 0; padding: 10px var(--config-gutter);
+    background: var(--paper); border-top: 1px solid var(--line);
+  }
+  #lecture-app-ui .lui-drawing-option { padding: 4px 0 12px; }
+  #lecture-app-ui .lui-drawing-option + .lui-drawing-option { padding-top: 12px; border-top: 1px solid var(--line); }
   #lecture-app-ui .lui-page-config-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
   #lecture-app-ui .lui-page-config-fields, #lecture-app-ui .lui-page-orientation-field, #lecture-app-ui .lui-page-size-fields > div, #lecture-app-ui .lui-background-options { display: grid; min-width: 0; align-content: start; gap: 6px; }
   #lecture-app-ui .lui-page-config-fields h3 { color: var(--ink); font-size: 14px; font-weight: 670; }

@@ -102,7 +102,7 @@
     return controls;
   }
 
-  function editorBar({ title, titleLabel, backLabel = 'Back', back, rename, history, restore, tags, extra, configure }) {
+  function editorBar({ title, titleLabel, backLabel = 'Back', back, rename, history, restore, tags, extra, configure, output }) {
     const head = document.createElement('header');
     head.className = 'le-header';
     const name = document.createElement('input');
@@ -180,6 +180,7 @@
     configuration.onclose = () => trigger.focus();
     menu.append(menuAction('Configuration', 'settings', () => configure ? configure(trigger) : window.lecturePanels.showDialog(configuration)),
       menuAction('Rename', 'pencil', () => { name.focus(); name.select(); }));
+    if (output) menu.append(...window.lectureOutput.buttons(output, closeMenu));
     const expand = menuAction('Expand editor', 'resize');
     expand.dataset.workspaceExpand = '';
     menu.append(expand);

@@ -362,10 +362,45 @@
     }
   }
 
+  function documentOutput(doc) {
+    const {kind, body = '', title, id} = doc;
+    const api = window.lectureOutput;
+    let pdf;
+    async function file() {
+      if (kind !== 'pdf') return new Blob([body], {type:kind === 'note' ? 'text/plain' : 'text/html'});
+      const original = await read('files', id);
+      if (!original) throw Error('The original PDF is missing from the Library.');
+      return original.slice(0, original.size, 'application/pdf');
+    }
+    return {
+      kind, title, file, count: doc.pages || 1, current: doc.page || 1,
+      printHTML() {
+        if (kind === 'html') return window.lectureHTML.printCopy(screen().querySelector('.lm-preview'), body, title);
+        const pages = body.split('\f').map(text => '<article>' + api.escape(text) + '</article>');
+        return api.documentHTML(title, pages.join(''), '@page{margin:16mm}article{font:12pt/1.5 system-ui;white-space:pre-wrap;overflow-wrap:anywhere}article+article{break-before:page}');
+      },
+      async page(number) {
+        pdf ||= await readPdf(await file());
+        const page = await pdf.getPage(number);
+        const natural = page.getViewport({scale:1});
+        const viewport = page.getViewport({scale:api.rasterScale(natural.width, natural.height, 2.5)});
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        try {
+          await page.render({canvasContext:canvas.getContext('2d'), viewport}).promise;
+          const blob = await new Promise((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(Error('Could not render this page.')), 'image/png'));
+          return {blob, width:natural.width, height:natural.height};
+        } finally { page.cleanup(); canvas.width = canvas.height = 0; }
+      },
+      async release() { if (pdf) await pdf.destroy(); pdf = null; }
+    };
+  }
+
   function edit(doc, origin, pdf, history = window.lectureUI.editHistory(snapshot(doc)), zoom = 1) {
     const ticket = start({ kind: doc.kind, origin, doc, history });
     const bar = view.page.editorBar({
-      title: doc.title, titleLabel: 'Document title', back, history,
+      title: doc.title, titleLabel: 'Document title', back, history, output: () => documentOutput(doc),
       rename: title => update(doc, { title }), tags: tagEditor(doc.tags, tags => update(doc, { tags })),
       restore(state) {
         Object.assign(doc, state);
@@ -394,7 +429,7 @@
     const preview = html ? window.lectureHTML.frame(area.value, true) : null;
     function reloadPreview() {
       clearTimeout(htmlTimer);
-      preview.srcdoc = window.lectureHTML.source(area.value);
+      preview.srcdoc = window.lectureHTML.editorSource(area.value);
     }
     if (html) {
       panel.classList.add('lm-html');

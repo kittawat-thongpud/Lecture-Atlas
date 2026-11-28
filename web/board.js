@@ -314,6 +314,49 @@
     return svg;
   }
 
+  async function boardStyles() {
+    const rules = Array.from(document.styleSheets).filter(sheet => sheet.href && new URL(sheet.href).origin === location.origin)
+      .flatMap(sheet => Array.from(sheet.cssRules))
+      .filter(rule => rule.selectorText && /:root|data-accent|^#lecture-app-ui$|^#lecture-app-ui \*$|data-art|\.lb-|lm-kind-icon|lui-paper-ruling|lui-page-background/.test(rule.selectorText));
+    let css = rules.map(rule => rule.cssText).join('\n');
+    const assets = [...new Set(Array.from(css.matchAll(/url\("(assets\/[^"]+)"\)/g), match => match[1]))];
+    for (const asset of assets) {
+      const response = await fetch(asset);
+      if (!response.ok) throw Error('Could not include the Board artwork.');
+      css = css.replaceAll('url("' + asset + '")', 'url("' + await window.lectureOutput.asDataURL(await response.blob()) + '")');
+    }
+    return css;
+  }
+  function boardOutput() {
+    const record = structuredClone(board);
+    record.appearance ||= {...defaultPaper};
+    record.appearance.previewSize ||= {width:viewport.clientWidth, height:viewport.clientHeight};
+    const output = {kind:'map', title:record.title, count:1, printHTML,
+      async file() { return new Blob([await printHTML()], {type:'text/html'}); }};
+    async function printHTML() {
+      const [svg, styles] = await Promise.all([sourceCatalog().then(docs => thumbnail(record, docs)), boardStyles()]);
+      const bounds = svg.viewBox.baseVal;
+      const {width, height} = window.lectureOutput.paperPoints(bounds, record.appearance.page);
+      output.paper = [width, height];
+      const wrap = el('div');
+      wrap.id = 'lecture-app-ui';
+      wrap.append(svg);
+      for (const frame of svg.querySelectorAll('iframe')) {
+        frame.setAttribute('sandbox', '');
+        frame.srcdoc = window.lectureOutput.staticHTML(frame.srcdoc, frame.title);
+      }
+      const css = styles + '\n@page{size:' + width + 'pt ' + height + 'pt;margin:0}' +
+        'html,body{margin:0;padding:0}#lecture-app-ui{display:block;height:auto;min-height:0;max-width:none;overflow:visible;padding:0}' +
+        '#lecture-app-ui .lb-map-preview{position:static;display:block;width:100%;height:auto;aspect-ratio:' + bounds.width + '/' + bounds.height + '}';
+      const html = new DOMParser().parseFromString(window.lectureOutput.documentHTML(record.title, wrap.outerHTML, css), 'text/html');
+      html.documentElement.dataset.scheme = document.documentElement.dataset.scheme;
+      html.documentElement.dataset.accent = document.documentElement.dataset.accent;
+      html.documentElement.style.cssText = document.documentElement.style.cssText;
+      return '<!doctype html>' + html.documentElement.outerHTML;
+    }
+    return output;
+  }
+
   async function create(groupId = null) {
     const scope = window.lectureCatalog.scope;
     const createdAt = Date.now();
@@ -370,7 +413,7 @@
     setupDrag();
     if (previousView) Object.assign(camera, previousView);
     editorBar = camera.editorBar({
-      title: board.title, titleLabel: 'Board title', history, configure,
+      title: board.title, titleLabel: 'Board title', history, configure, output: boardOutput,
       backLabel: window.lectureCatalog.scope === 'map' ? 'Back to Boards' : 'Back to Library',
       back: () => { connecting = null; back(); },
       rename: title => { board.title = title; store('title'); },

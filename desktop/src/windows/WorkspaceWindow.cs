@@ -44,6 +44,7 @@ internal sealed class WorkspaceWindow : Form
             var web = browser.CoreWebView2;
             web.SetVirtualHostNameToFolderMapping("lecture.local", assets, CoreWebView2HostResourceAccessKind.Deny);
             web.Settings.IsStatusBarEnabled = false;
+            web.DownloadStarting += SaveDocument;
             web.NewWindowRequested += (sender, e) =>
             {
                 // WebView2 delegates popup blocking to the host. Let the browser open web links the user selects.
@@ -74,6 +75,30 @@ internal sealed class WorkspaceWindow : Form
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
+    }
+
+    private void SaveDocument(object sender, CoreWebView2DownloadStartingEventArgs e)
+    {
+        // Other downloads (including authored HTML) retain WebView2's normal behavior.
+        if (!e.DownloadOperation.Uri.StartsWith("blob:" + AppOrigin + "/", StringComparison.Ordinal)) return;
+        var deferral = e.GetDeferral();
+        BeginInvoke((Action)delegate {
+            try
+            {
+                e.Handled = true;
+                using (var picker = new SaveFileDialog())
+                {
+                    picker.FileName = Path.GetFileName(e.ResultFilePath);
+                    var extension = Path.GetExtension(picker.FileName);
+                    picker.Filter = string.IsNullOrEmpty(extension) ? "All files|*.*" :
+                        extension.Substring(1).ToUpperInvariant() + " files|*" + extension + "|All files|*.*";
+                    if (picker.ShowDialog(this) == DialogResult.OK) e.ResultFilePath = picker.FileName;
+                    else e.Cancel = true;
+                }
+            }
+            catch (Exception) { e.Cancel = true; }
+            finally { deferral.Complete(); }
+        });
     }
 
     [STAThread]

@@ -58,6 +58,11 @@
     text-align: left;
     font: 400 14px/1.4 'Inter', 'Segoe UI', system-ui, sans-serif;
   }
+  #lecture-app-ui { -webkit-user-select: none; user-select: none; }
+  #lecture-app-ui :is(textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"], input[type="number"], [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [data-selectable-text]) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
   #lecture-app-ui *, #lecture-app-ui *::before, #lecture-app-ui *::after { box-sizing: border-box; }
   #lecture-app-ui [hidden] { display: none !important; }
   #lecture-app-ui :is(h1, h2, h3, p) { margin: 0; color: inherit; }
@@ -299,3 +304,11 @@ html::-webkit-scrollbar, #lecture-app-ui::-webkit-scrollbar, #lecture-app-ui *::
 #lecture-app-ui .lui-rotate-handle span { width: 22px; height: 22px; border-radius: 50%; font-size: 16px; line-height: 1; }
 #lecture-app-ui .lui-resize-handle { cursor: nwse-resize; }
 #lecture-app-ui .lui-resize-handle::after { width: 12px; height: 12px; border-radius: 3px; content: ''; }
+
+#lecture-app-ui #document-output { width: min(410px, calc(100% - 32px)); }
+#document-output .lo-title { color: var(--muted); overflow-wrap: anywhere; }
+#document-output .lo-range { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#document-output :is(label, input, select) { min-width: 0; }
+#document-output [role=status]:empty { display: none; }
+#lecture-app-ui [data-art="print"]::before { background: var(--brand); mask: url("assets/print.svg") center / contain no-repeat; }
+.lo-print-frame { position: fixed; width: 800px; height: 1000px; inset: 0 auto auto -10000px; border: 0; pointer-events: none; }
