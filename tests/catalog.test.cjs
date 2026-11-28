@@ -974,6 +974,40 @@ test('existing documents and notebook sections appear in the shared catalog afte
   assert.deepEqual(await page.evaluate(() => lectureCanvas.catalog().map(doc => doc.id)), ['old-book/1','old-book/2']);
 });
 
+test('one pen tip tap opens Library settings and Shortcuts across sidebar layouts', async t => {
+  const page = await workspace(t, { width: 1050, height: 800 });
+  const cdp = await page.context().newCDPSession(page);
+  for (const width of [1050, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate(() => {
+      window.settingsOpens = 0;
+      document.getElementById('open-app-settings').onclick = () => ++window.settingsOpens;
+    });
+    async function tap(name, native) {
+      const element = button(page, name);
+      const rect = await element.boundingBox();
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      if (!native) await element.evaluate(node => {
+        node.addEventListener('click', function withoutCompatibilityClick(event) {
+          if (event.isTrusted) event.stopImmediatePropagation();
+          node.removeEventListener('click', withoutCompatibilityClick, true);
+        }, true);
+      });
+      for (const [type, buttons, dy] of [['mousePressed', 1, 0], ['mouseMoved', 1, 9], ['mouseReleased', 0, 9]]) {
+        await cdp.send('Input.dispatchMouseEvent', { type, x, y: y + dy, button: 'left', buttons, clickCount: 1, pointerType: 'pen' });
+      }
+    }
+    for (const native of [true, false]) {
+      await tap('App settings', native);
+      await page.locator('#app-settings[open]').waitFor();
+      await tap('Shortcuts', native);
+      await page.getByLabel('Double tap barrel').waitFor();
+      await button(page, 'Close settings').click();
+    }
+    assert.equal(await page.evaluate(() => window.settingsOpens), 2);
+  }
+});
+
 test('pen and keyboard bindings persist, detect conflicts, and act in the selected editor', async t => {
   const page = await workspace(t, { width: 390, height: 800 });
   const click = name => button(page, name).click();
@@ -985,6 +1019,7 @@ test('pen and keyboard bindings persist, detect conflicts, and act in the select
   }
   await openShortcuts();
   assert.equal(await settings.getByLabel('Squeeze barrel').inputValue(), 'toggleEraser');
+  assert.equal(await settings.getByLabel('Double tap barrel').inputValue(), 'toggleEraser');
   await settings.getByLabel('Squeeze barrel').selectOption('nextColor');
   await context.selectOption('pdf');
   assert.equal(await settings.getByLabel('Slide down').inputValue(), 'slideDown');
@@ -1026,6 +1061,10 @@ test('pen and keyboard bindings persist, detect conflicts, and act in the select
   await pen.waitFor();
   await page.evaluate(() => window.testPen.postMessage('gesture:primaryDouble'));
   await page.locator('[data-tool="erase"][aria-pressed="true"]').waitFor();
+  await page.evaluate(() => window.testPen.postMessage('gesture:doubleTap'));
+  await pen.waitFor();
+  await page.evaluate(() => window.testPen.postMessage('gesture:doubleTap'));
+  await page.locator('[data-tool="erase"][aria-pressed="true"]').waitFor();
   await page.locator('[data-action="leave-board"]').click();
   await click('Upload');
   const file = page.waitForEvent('filechooser'); await click('PDF document');
@@ -1049,6 +1088,9 @@ test('pen and keyboard bindings persist, detect conflicts, and act in the select
   assert.equal(await hint.getAttribute('aria-keyshortcuts'), 'Delete');
   await click('Pen'); await click('Restore defaults');
   assert.equal(await settings.getByLabel('Squeeze barrel').inputValue(), 'toggleEraser');
+  await settings.getByLabel('Double tap barrel').selectOption('nextColor');
+  await page.reload(); await openShortcuts();
+  assert.equal(await settings.getByLabel('Double tap barrel').inputValue(), 'nextColor');
   await context.selectOption('pdf');
   assert.equal(await settings.getByLabel('Slide down').inputValue(), 'slideUp');
 });
@@ -1066,6 +1108,17 @@ test('Stylus shortcuts follow the active editor, modal and PDF page boundaries',
   });
   const scope = state => page.waitForFunction(state => window.penScope === state, state);
   await scope('idle');
+  await click('App settings'); await click('Shortcuts'); await click('Test pen gesture');
+  await scope('penTest');
+  await action('penService:ready');
+  await page.getByText('Xiaomi pen service ready.', {exact:false}).waitFor();
+  await action('gesture:doubleTap');
+  await page.getByText('Received (1): Double tap barrel', {exact:true}).waitFor();
+  await action('gesture:squeeze');
+  await page.getByText('Received (2): Squeeze barrel', {exact:true}).waitFor();
+  await click('Keyboard'); await scope('idle');
+  await click('Pen'); await click('Test pen gesture'); await scope('penTest');
+  await click('Close settings'); await scope('idle');
   await click('New'); await click('New Canvas');
   await scope('canvas');
   await action('nextBrush'); await pressed('pencil');

@@ -19,17 +19,26 @@ internal class FocusPenGestures(
     private val hasSystemService: Boolean,
 ) : PenEngine {
     private var session: Session? = null
+    private val held = mutableSetOf<Pair<Int, Int>>()
 
     override fun start() {
-        if (!hasSystemService || session != null) return
+        if (session != null) return
+        if (!hasSystemService) {
+            emit("penService:unavailable")
+            return
+        }
         val next = Session()
         session = next
         val bound = runCatching { context.bindService(serviceIntent(), next, Context.BIND_AUTO_CREATE) }
             .onFailure { Log.i(TAG, "Pen service unavailable", it) }.getOrDefault(false)
-        if (!bound) stop()
+        if (!bound) {
+            stop()
+            emit("penService:unavailable")
+        }
     }
 
     override fun stop() {
+        held.clear()
         val current = session ?: return
         session = null
         current.release()
@@ -49,12 +58,18 @@ internal class FocusPenGestures(
                 || device?.name?.contains("stylus", ignoreCase = true) == true) -> "gesture:squeeze"
             session?.ready != true -> return false
             event.keyCode == KeyEvent.KEYCODE_BUTTON_7 -> "gesture:squeeze"
+            event.keyCode == KeyEvent.KEYCODE_BUTTON_8 -> "gesture:doubleTap"
             event.keyCode == KeyEvent.KEYCODE_BUTTON_9 -> "gesture:slideUp"
             event.keyCode == KeyEvent.KEYCODE_BUTTON_10 -> "gesture:slideDown"
             else -> return false
         }
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) emit(action)
-        return event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP
+        val key = event.deviceId to event.keyCode
+        when {
+            event.isCanceled || event.action == KeyEvent.ACTION_UP -> held.remove(key)
+            event.action != KeyEvent.ACTION_DOWN -> return false
+            event.repeatCount == 0 && held.add(key) -> emit(action)
+        }
+        return true
     }
 
     override fun motion(event: MotionEvent) = Unit
@@ -69,16 +84,20 @@ internal class FocusPenGestures(
             if (session !== this || subscribed != null) return
             runCatching {
                 check(service.interfaceDescriptor == DESCRIPTOR)
-                call(service, REGISTER_PACKAGE) {
+                val registered = call(service, REGISTER_PACKAGE) {
                     writeStrongBinder(callback)
                     writeString(context.packageName)
                 }
+                // Older services do not implement registration with a package argument.
+                if (registered == null) checkNotNull(call(service, REGISTER) { writeStrongBinder(callback) })
                 subscribed = service
                 check(setGestures(service, true))
                 ready = true
+                emit("penService:ready")
             }.onFailure {
                 Log.i(TAG, "Pen gesture registration unavailable", it)
                 release()
+                emit("penService:unavailable")
             }
         }
 
@@ -91,8 +110,11 @@ internal class FocusPenGestures(
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
+            if (session !== this) return
+            held.clear()
             subscribed = null
             ready = false
+            emit("penService:unavailable")
         }
 
         override fun onBindingDied(name: ComponentName) {
@@ -102,7 +124,10 @@ internal class FocusPenGestures(
         }
 
         override fun onNullBinding(name: ComponentName) {
-            if (session === this) stop()
+            if (session === this) {
+                stop()
+                emit("penService:unavailable")
+            }
         }
     }
 
@@ -111,13 +136,13 @@ internal class FocusPenGestures(
         writeInt(if (enable) 1 else 0)
     } == 0
 
-    private fun call(service: IBinder, operation: Int, arguments: Parcel.() -> Unit): Int {
+    private fun call(service: IBinder, operation: Int, arguments: Parcel.() -> Unit): Int? {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
             data.writeInterfaceToken(DESCRIPTOR)
             data.arguments()
-            check(service.transact(operation, data, reply, 0))
+            if (!service.transact(operation, data, reply, 0)) return null
             reply.readException()
             return if (operation == SET_FEATURE) reply.readInt() else 0
         } finally {
@@ -131,6 +156,7 @@ internal class FocusPenGestures(
         private const val PACKAGE = "com.xiaomi.touchservice"
         private const val ENGINE = "$PACKAGE.pencilengine"
         private const val DESCRIPTOR = "$ENGINE.IPencilEngine"
+        private const val REGISTER = 1
         private const val REGISTER_PACKAGE = 4
         private const val UNREGISTER = 2
         private const val SET_FEATURE = 3

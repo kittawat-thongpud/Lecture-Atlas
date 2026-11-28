@@ -34,7 +34,7 @@ internal class StylusInput(context: Context) {
     private var primaryTime = 0L
     private val singlePress = Runnable {
         pendingDevice = null
-        if (enabled && editor == "canvas") send("gesture:primary")
+        if (enabled && acceptsButtons()) send("gesture:primary")
     }
     private val engine = createPenEngine(context.applicationContext) { message ->
         if (enabled) send(message)
@@ -47,7 +47,7 @@ internal class StylusInput(context: Context) {
         local.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
                 if (port !== this@StylusInput.port) return
-                val next = message.data?.takeIf { it == "canvas" || it == "pdf" }
+                val next = message.data?.takeIf { it == "canvas" || it == "pdf" || it == "penTest" }
                 if (editor != next) cancelSingle()
                 editor = next
                 sync()
@@ -84,10 +84,12 @@ internal class StylusInput(context: Context) {
         port?.postMessage(WebMessage(action))
     }
 
+    private fun acceptsButtons() = editor == "canvas" || editor == "penTest"
+
     fun key(event: KeyEvent): Boolean {
         if (!enabled) return false
         if (engine?.key(event) == true) return true
-        if (editor != "canvas") return false
+        if (!acceptsButtons()) return false
         val action = when (event.keyCode) {
             KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> "gesture:primary"
             KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> "gesture:secondary"
@@ -113,7 +115,7 @@ internal class StylusInput(context: Context) {
                 }
             }
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
-                if (editor != "canvas") return false
+                if (!acceptsButtons()) return false
                 val action = when (event.actionButton) {
                     MotionEvent.BUTTON_STYLUS_PRIMARY -> "gesture:primary"
                     MotionEvent.BUTTON_STYLUS_SECONDARY -> "gesture:secondary"

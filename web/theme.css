@@ -208,6 +208,7 @@ html::-webkit-scrollbar, #lecture-app-ui::-webkit-scrollbar, #lecture-app-ui *::
 #lecture-app-ui .settings-categories { display: grid; gap: 4px; margin-top: 24px; }
 #lecture-app-ui .settings-section[aria-pressed="false"] { color: var(--muted); background: transparent; }
 #lecture-app-ui .shortcut-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+#lecture-app-ui #shortcut-pen-test:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; color: var(--muted); }
 #lecture-app-ui .shortcut-devices { display: flex; padding: 3px; border: 1px solid var(--line); border-radius: 10px; }
 #lecture-app-ui .shortcut-devices button { background: transparent; color: var(--muted); border: 0; padding: 8px 12px; border-radius: 7px; }
 #lecture-app-ui .shortcut-devices [aria-pressed="true"] { color: var(--brand); background: var(--brand-wash); }

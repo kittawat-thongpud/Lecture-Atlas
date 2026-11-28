@@ -2,6 +2,16 @@
   'use strict';
   const root = document.querySelector('#lecture-app-ui');
   const sidebarMotion = { intentPx: 8, commitPx: 36, axisRatio: 1.25, wheelIdleMs: 180 };
+  // Some WebViews only focus a button on the first pen tap. Activate on tip-up and
+  // consume the optional compatibility click, including when a dialog now covers the tip.
+  let activatedPenTap = false;
+  window.addEventListener('pointerdown', () => { activatedPenTap = false; }, true);
+  window.addEventListener('click', event => {
+    if (!activatedPenTap || !event.detail) return;
+    activatedPenTap = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
   function bindSidebar(sidebar, key, wideQuery) {
     const layout = sidebar.parentElement;
     const wide = matchMedia(wideQuery);
@@ -36,21 +46,21 @@
     wide.addEventListener('change', setLayout);
 
     sidebar.addEventListener('pointerdown', e => {
-      if (!wide.matches || e.button !== 0) return;
+      if (e.button !== 0 || (!wide.matches && e.pointerType !== 'pen')) return;
       if (!e.isPrimary) { finishDrag(); return; }
       blockClick = false;
-      drag = { id: e.pointerId, origin: e.target, x: e.clientX, y: e.clientY,
+      drag = { id: e.pointerId, origin: e.target, button: e.target.closest('button:enabled'), x: e.clientX, y: e.clientY,
         width: sidebar.getBoundingClientRect().width, horizontal: false };
-      // Capture on the pressed child so an ordinary tap still activates its own button.
-      e.target.setPointerCapture(e.pointerId);
+      if (wide.matches) e.target.setPointerCapture(e.pointerId);
     });
     function track(e) {
       if (!drag || e.pointerId !== drag.id) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.horizontal) {
+        if (!wide.matches) return;
         if (Math.max(Math.abs(dx), Math.abs(dy)) < sidebarMotion.intentPx) return;
+        if (Math.abs(dx) < Math.abs(dy) * sidebarMotion.axisRatio) return;
         blockClick = true;
-        if (Math.abs(dx) < Math.abs(dy) * sidebarMotion.axisRatio) { finishDrag(); return; }
         drag.horizontal = true;
       }
       layout.style.setProperty('--sidebar-drag-width', (drag.width + dx) + 'px');
@@ -60,8 +70,17 @@
     sidebar.addEventListener('pointerup', e => {
       if (drag?.id !== e.pointerId) return;
       const dx = track(e);
+      const target = drag.button;
+      const tap = e.pointerType === 'pen' && !drag.horizontal && target &&
+        Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < sidebarMotion.commitPx &&
+        target.contains(document.elementFromPoint(e.clientX, e.clientY));
       if (Math.abs(dx) >= sidebarMotion.commitPx) commit(dx < 0);
       finishDrag();
+      if (tap) {
+        activatedPenTap = true;
+        target.focus({ preventScroll: true });
+        target.click();
+      }
     });
     for (const type of ['pointercancel', 'lostpointercapture']) {
       sidebar.addEventListener(type, e => { if (drag?.id === e.pointerId) finishDrag(); });

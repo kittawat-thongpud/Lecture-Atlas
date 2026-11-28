@@ -32,12 +32,18 @@ class FocusPenGesturesTest {
     private val component = requireNotNull(FocusPenGestures.serviceIntent().component)
     private val calls = mutableListOf<String>()
 
-    private fun service(allow: Boolean) = object : Binder() {
+    private fun service(allow: Boolean, legacy: Boolean = false) = object : Binder() {
         init { attachInterface(null, descriptor) }
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (legacy && code == 4) return false
             data.enforceInterface(descriptor)
             requireNotNull(reply).writeNoException()
             when (code) {
+                1 -> {
+                    assertTrue(legacy)
+                    assertNotNull(data.readStrongBinder())
+                    calls.add("registerLegacy")
+                }
                 4 -> {
                     assertNotNull(data.readStrongBinder())
                     assertEquals(context.packageName, data.readString())
@@ -62,15 +68,22 @@ class FocusPenGesturesTest {
     @Test fun gesturesReachTheEditorOnlyInAnAcceptedSession() {
         pen.start()
         assertFalse(key(KeyEvent.KEYCODE_BUTTON_7))
+        assertFalse(key(KeyEvent.KEYCODE_BUTTON_8))
         connection.onServiceConnected(component, service(true))
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_7))
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_7, repeat = 1))
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_7, action = KeyEvent.ACTION_UP))
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_9))
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_10))
-        assertFalse(key(KeyEvent.KEYCODE_BUTTON_8))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_8))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_8))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_8, repeat = 2))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_8, action = KeyEvent.ACTION_UP))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_8))
+        assertFalse(key(KeyEvent.KEYCODE_BUTTON_8, InputDevice.SOURCE_GAMEPAD))
         assertFalse(key(KeyEvent.KEYCODE_BUTTON_9, InputDevice.SOURCE_GAMEPAD))
-        assertEquals(listOf("gesture:squeeze", "gesture:slideUp", "gesture:slideDown"), actions)
+        assertEquals(listOf("penService:ready", "gesture:squeeze", "gesture:slideUp", "gesture:slideDown",
+            "gesture:doubleTap", "gesture:doubleTap"), actions)
         pen.stop()
         connection.onServiceConnected(component, service(true))
         assertFalse(key(KeyEvent.KEYCODE_BUTTON_10))
@@ -83,8 +96,21 @@ class FocusPenGesturesTest {
         assertFalse(key(KeyEvent.KEYCODE_BUTTON_7))
         assertFalse(key(KeyEvent.KEYCODE_F19))
         assertTrue(key(KeyEvent.KEYCODE_F19, InputDevice.SOURCE_STYLUS))
-        assertEquals(listOf("gesture:squeeze"), actions)
+        assertEquals(listOf("penService:unavailable", "gesture:squeeze"), actions)
         pen.stop()
         assertEquals(listOf("register", "enable", "unregister"), calls)
+    }
+
+    @Test fun olderServiceCanReportAnotherDoubleTapAfterReconnection() {
+        pen.start()
+        connection.onServiceConnected(component, service(true, legacy = true))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_8))
+        connection.onServiceDisconnected(component)
+        assertFalse(key(KeyEvent.KEYCODE_BUTTON_8))
+        connection.onServiceConnected(component, service(true, legacy = true))
+        assertTrue(key(KeyEvent.KEYCODE_BUTTON_8))
+        pen.stop()
+        assertEquals(2, actions.count { it == "gesture:doubleTap" })
+        assertEquals(listOf("registerLegacy", "enable", "registerLegacy", "enable", "disable", "unregister"), calls)
     }
 }

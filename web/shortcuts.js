@@ -13,12 +13,12 @@
     pdf: { slideUp: 'Previous page', slideDown: 'Next page' }
   };
   const penLabels = {
-    squeeze: 'Squeeze barrel', slideUp: 'Slide up', slideDown: 'Slide down',
+    squeeze: 'Squeeze barrel', doubleTap: 'Double tap barrel', slideUp: 'Slide up', slideDown: 'Slide down',
     primary: 'Primary button', primaryDouble: 'Primary button twice', secondary: 'Secondary button'
   };
   const penDefaults = {
-    canvas: { squeeze: 'toggleEraser', slideUp: 'slideUp', slideDown: 'slideDown', primary: 'nextBrush', primaryDouble: 'toggleEraser', secondary: 'nextColor' },
-    pdf: { squeeze: '', slideUp: 'slideUp', slideDown: 'slideDown' }
+    canvas: { squeeze: 'toggleEraser', doubleTap: 'toggleEraser', slideUp: 'slideUp', slideDown: 'slideDown', primary: 'nextBrush', primaryDouble: 'toggleEraser', secondary: 'nextColor' },
+    pdf: { squeeze: '', doubleTap: '', slideUp: 'slideUp', slideDown: 'slideDown' }
   };
   const keyDefaults = { 'workspace.back': 'Alt+ArrowLeft', 'workspace.pan': 'Space', 'library.cut': 'Mod+KeyX', 'library.paste': 'Mod+KeyV', 'canvas.delete': 'Delete' };
   const keyIds = Object.entries(commands).flatMap(([scope, actions]) => Object.keys(actions).map(action => scope + '.' + action));
@@ -89,6 +89,20 @@
   const find = sel => dialog.querySelector(sel);
   const rows = find('#shortcut-bindings'), context = find('#shortcut-context'), status = find('#shortcut-status');
   let device = 'pen', scope = 'canvas', recording;
+  const tester = find('#shortcut-pen-test'), testButton = tester.querySelector('button'), testResult = tester.querySelector('span');
+  let penPortAvailable = false, testing = false, received = 0;
+  function testActive() {
+    return testing && dialog.open && !document.hidden && window.lecturePanels.allows(testButton);
+  }
+  function setTesting(active) {
+    testing = active;
+    received = 0;
+    testButton.setAttribute('aria-pressed', String(active));
+    testButton.textContent = active ? 'Stop test' : 'Test pen gesture';
+    testResult.textContent = active ? 'Waiting for a pen gesture…' : '';
+    window.lectureStylus?.sync();
+  }
+  testButton.onclick = () => setTesting(!testing);
   function record(button, id) {
     stopRecording();
     recording = { button, id };
@@ -185,7 +199,9 @@
     find('#shortcut-restore').disabled = !modified;
   }
   function showDevice(next) {
+    setTesting(false);
     device = next;
+    tester.hidden = !penPortAvailable || device !== 'pen';
     const choices = device === 'pen' ? penDefaults : commands;
     if (!Object.hasOwn(choices, scope)) scope = 'canvas';
     for (const button of dialog.querySelectorAll('[data-shortcut-device]')) button.setAttribute('aria-pressed', String(button.dataset.shortcutDevice === device));
@@ -194,6 +210,7 @@
     renderRows();
   }
   for (const button of dialog.querySelectorAll('[data-settings-section]')) button.onclick = () => {
+    setTesting(false);
     stopRecording();
     for (const option of dialog.querySelectorAll('[data-settings-section]')) {
       const selected = button === option;
@@ -211,14 +228,27 @@
     renderRows();
     status.textContent = 'Default shortcuts restored for ' + scopeNames[scope] + '.';
   };
-  dialog.addEventListener('close', stopRecording);
+  dialog.addEventListener('close', () => { stopRecording(); setTesting(false); });
   window.addEventListener('storage', event => {
     if (event.key !== storageKey && event.key !== null) return;
     preferences = read();
     updateHints();
     if (!find('#shortcut-options').hidden) renderRows();
   });
-  window.lectureShortcuts = { matches, typing, penFor,
+  window.lectureShortcuts = { matches, typing, penFor, testActive,
+    enablePenTest() {
+      penPortAvailable = true;
+      tester.hidden = device !== 'pen';
+    },
+    receivePenTest(message) {
+      if (message.startsWith('penService:')) {
+        if (!received) testResult.textContent = message === 'penService:ready'
+          ? 'Xiaomi pen service ready. Waiting for a gesture…' : 'Xiaomi pen service unavailable. Listening for standard pen input…';
+        return;
+      }
+      const label = message.startsWith('gesture:') ? penLabels[message.slice('gesture:'.length)] : commands.canvas[message];
+      if (label) testResult.textContent = 'Received (' + ++received + '): ' + label;
+    },
     editorKey(scope, event) {
       if (typing(event) || event.target?.closest?.('button') && event.code === 'Space') return;
       return Object.keys(commands[scope]).find(action => matches(scope + '.' + action, event));
