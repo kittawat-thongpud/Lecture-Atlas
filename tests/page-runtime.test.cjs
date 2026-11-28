@@ -294,9 +294,10 @@ test('deleting a Canvas page preserves the cover reference, surviving ink, and a
   await confirm.getByText(/last page/).waitFor();
   await confirm.getByRole('button',{name:'Delete page'}).click();
   await button(page,'Pages, page 1 of 1').waitFor();
-  assert.equal(await page.locator('[data-action="undo-ink"]').isDisabled(),true);
-  const stored = await page.evaluate(() => window.lectureCanvasStorage.read());
-  assert.equal(new Map(stored.ink).has(id + '/pages/' + retained.id),false);
+  // The page count is still one while the dialog's close event replaces the last sheet.
+  await page.locator('[data-action="undo-ink"]:disabled').waitFor();
+  await page.waitForFunction(async key => !new Map((await window.lectureCanvasStorage.read()).ink).has(key),
+    id + '/pages/' + retained.id);
 });
 
 async function noteOnBoard(page) {

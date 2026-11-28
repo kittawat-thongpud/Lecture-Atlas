@@ -54,7 +54,7 @@ async function createDocument(page, scope, title, tag) {
 
 async function dragCard(source, destination) {
   // Align the destination before pressing, as a gallery row can be taller than the visible space.
-  await destination.scrollIntoViewIfNeeded();
+  await destination.evaluate(element => element.scrollIntoView({block: 'nearest'}));
   await source.dragTo(destination);
 }
 

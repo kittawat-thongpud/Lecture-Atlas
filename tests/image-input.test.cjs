@@ -9,7 +9,7 @@ async function canvas(t, options = {}) {
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   const browser = await chromium.launch({
     channel: process.env.LECTURE_BROWSER_CHANNEL,
-    args: options.camera ? ['--use-fake-device-for-media-stream'] : []
+    args: options.camera ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : []
   });
   t.after(() => browser.close());
   const page = await browser.newPage(options.camera ? { permissions: ['camera'] } : {});

@@ -41,6 +41,8 @@ jobs:
           cache-dependency-path: tests/package-lock.json
       - name: Run browser regressions
         working-directory: tests
+        env:
+          LECTURE_BROWSER_CHANNEL: chromium
         run: |
           npm ci
           npx --no-install playwright install --with-deps chromium

@@ -215,7 +215,7 @@ private class InkInputView(
     fun undo() {
         discardStroke()
         when (val edit = undo.removeLastOrNull() ?: return) {
-            InkUndo.RemoveStroke -> strokes.removeLast()
+            InkUndo.RemoveStroke -> strokes.removeAt(strokes.lastIndex)
             is InkUndo.Restore -> strokes.addAll(edit.strokes)
         }
         rebuildCommittedLayer()
