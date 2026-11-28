@@ -1,0 +1,167 @@
+package com.lectureboard.workspace
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
+import android.webkit.WebView
+
+internal interface PenEngine {
+    fun start()
+    fun stop()
+    fun key(event: KeyEvent): Boolean
+    fun motion(event: MotionEvent)
+}
+
+/** The port belongs to the trusted main document. Imported HTML gets no Android interface. */
+internal class StylusInput(context: Context) {
+    private var port: WebMessagePort? = null
+    private var resumed = false
+    private var editor: String? = null
+    private var enabled = false
+    private var lastButton: String? = null
+    private var lastDevice = -1
+    private var lastTime = 0L
+    private var lastWasKey = false
+    private val main = Handler(Looper.getMainLooper())
+    private var pendingDevice: Int? = null
+    private var primaryTime = 0L
+    private val singlePress = Runnable {
+        pendingDevice = null
+        if (enabled && editor == "canvas") send("nextBrush")
+    }
+    private val engine = createPenEngine(context.applicationContext) { message ->
+        if (enabled) send(message)
+    }
+
+    fun connect(webView: WebView) {
+        disconnect()
+        val (local, remote) = webView.createWebMessageChannel()
+        port = local
+        local.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                if (port !== this@StylusInput.port) return
+                val next = message.data?.takeIf { it == "canvas" || it == "pdf" }
+                if (editor != next) cancelSingle()
+                editor = next
+                sync()
+            }
+        })
+        webView.postWebMessage(WebMessage("lecture-stylus", arrayOf(remote)), Uri.parse(LectureAssetClient.ORIGIN))
+    }
+
+    fun disconnect() {
+        editor = null
+        sync()
+        port?.close()
+        port = null
+    }
+
+    fun resume(active: Boolean) {
+        resumed = active
+        sync()
+    }
+
+    private fun sync() {
+        val active = resumed && editor != null
+        if (enabled == active) return
+        enabled = active
+        if (active) engine?.start() else {
+            cancelSingle()
+            engine?.stop()
+            lastButton = null
+            send("reset")
+        }
+    }
+
+    private fun send(action: String) {
+        port?.postMessage(WebMessage(action))
+    }
+
+    fun key(event: KeyEvent): Boolean {
+        if (!enabled) return false
+        if (engine?.key(event) == true) return true
+        if (editor != "canvas") return false
+        val action = when (event.keyCode) {
+            KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> "nextBrush"
+            KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> "nextColor"
+            else -> return false
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            button(action, event.deviceId, event.eventTime, true)
+        }
+        return true
+    }
+
+    fun motion(event: MotionEvent): Boolean {
+        if (!enabled) return false
+        engine?.motion(event)
+        if (!event.isFromSource(InputDevice.SOURCE_STYLUS) && event.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS
+            && event.getToolType(0) != MotionEvent.TOOL_TYPE_ERASER) return false
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_SCROLL -> {
+                val delta = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                if (delta == 0f) false else {
+                    send(if (delta > 0) "slideUp" else "slideDown")
+                    true
+                }
+            }
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (editor != "canvas") return false
+                val action = when (event.actionButton) {
+                    MotionEvent.BUTTON_STYLUS_PRIMARY -> "nextBrush"
+                    MotionEvent.BUTTON_STYLUS_SECONDARY -> "nextColor"
+                    else -> return false
+                }
+                if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) button(action, event.deviceId, event.eventTime, false)
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun button(action: String, device: Int, time: Long, key: Boolean) {
+        // Some drivers deliver the same physical press through both Android event families.
+        if (lastButton == action && lastDevice == device && lastWasKey != key &&
+            time - lastTime in 0L..ViewConfiguration.getTapTimeout().toLong()) {
+            lastButton = null
+            return
+        }
+        lastButton = action
+        lastDevice = device
+        lastWasKey = key
+        lastTime = time
+        if (action == "nextBrush") {
+            val interval = ViewConfiguration.getDoubleTapTimeout().toLong()
+            if (pendingDevice == device && time - primaryTime in 0L..interval) {
+                cancelSingle()
+                send("toggleEraser")
+                return
+            }
+            flushSingle()
+            pendingDevice = device
+            primaryTime = time
+            main.postAtTime(singlePress, time + interval)
+        } else {
+            flushSingle()
+            send(action)
+        }
+    }
+
+    private fun cancelSingle() {
+        main.removeCallbacks(singlePress)
+        pendingDevice = null
+    }
+
+    private fun flushSingle() {
+        if (pendingDevice == null) return
+        main.removeCallbacks(singlePress)
+        singlePress.run()
+    }
+}

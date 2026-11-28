@@ -765,3 +765,42 @@ test('an autosaved Canvas keeps its preview when panning, leaving and browsing t
   await page.getByRole('dialog').locator('img').waitFor();
   assert.equal(await page.evaluate(()=>window.previewRenders),saved);
 });
+test('Fountain nib follows pen twist in hover, saved ink and reopened ink', async t => {
+  const page = await workspace(t);
+  await create(page, 'New Canvas');
+  await page.locator('[data-tool="fountain"]').click();
+  const cdp = await page.context().newCDPSession(page);
+  const y = 350;
+  const pen = (type, x, twist, extra = {}) => cdp.send('Input.dispatchMouseEvent', {
+    type, x, y, pointerType: 'pen', twist, ...extra
+  });
+  const drawDot = async (x, twist) => {
+    await pen('mouseMoved', x, twist);
+    await page.waitForFunction(angle =>
+      document.querySelector('.lui-ink-cursor').style.getPropertyValue('--cursor-angle') === angle, (45 + twist) + 'deg');
+    await pen('mousePressed', x, twist, { button: 'left', buttons: 1, clickCount: 1, force: 1 });
+    await pen('mouseReleased', x, twist, { button: 'left', clickCount: 1 });
+  };
+  await drawDot(380, 45);
+  await drawDot(520, 135);
+  async function orientation(x) {
+    return page.locator('.lui-ink').evaluate((canvas, {x,y}) => {
+      const rect = canvas.getBoundingClientRect();
+      const cx = Math.round((x-rect.left)*canvas.width/rect.width);
+      const cy = Math.round((y-rect.top)*canvas.height/rect.height);
+      const size = 31, radius = 15;
+      const data = canvas.getContext('2d').getImageData(cx-radius,cy-radius,size,size).data;
+      const rows = new Set(), columns = new Set();
+      for (let i=0; i<size*size; i++) if (data[i*4+3] > 80) {
+        rows.add(Math.floor(i/size)); columns.add(i%size);
+      }
+      return Math.sign(rows.size - columns.size);
+    }, {x,y});
+  }
+  assert.deepEqual([await orientation(380),await orientation(520)], [1,-1]);
+  await page.locator('[data-action="leave-board"]').click();
+  await page.reload();
+  await page.getByRole('button',{name:/^Untitled canvas /}).click();
+  await page.waitForFunction(() => document.querySelector('.lui-ink').width > 0);
+  assert.deepEqual([await orientation(380),await orientation(520)], [1,-1]);
+});

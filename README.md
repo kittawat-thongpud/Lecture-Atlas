@@ -67,6 +67,14 @@ The Windows build uses the Windows .NET Framework C# compiler and downloads the 
 
 PDF.js, its fonts, CMaps and worker are bundled under `web/pdfjs/`. The original Ink2TeX model, ONNX runtime, MathJax and recognition worker are bundled in `web/ink2tex/`. The upstream pack metadata and component notices are under `web/licenses/`.
 
+## Stylus input on Android
+
+Canvas reads pen pressure for the brush and fountain pen, pencil tilt for shading, and the tip position for hover. Fountain pen and highlighter store barrel rotation with the ink when the device reports it. Their saved strokes and previews use the same nib orientation.
+
+In the standard Android build, one press of a reported primary stylus button cycles writing tools, two presses toggle the eraser, and the secondary button cycles ink colors. Stylus-only vertical scroll increases or decreases the Canvas tool width. In the PDF reader, scroll up goes to the previous page and scroll down to the next. Availability depends on the input events delivered by the device. Menus, text editing and background documents keep their normal input behavior.
+
+For a Xiaomi Pencil Engine build, supply the official SDK AAR and the App ID registered for this package as Gradle properties `xiaomiPenSdk` and `xiaomiPenAppId`. For example, add the absolute AAR path and application ID to your user Gradle properties, then build the Android app normally. The standard build ships without the vendor library. In the Xiaomi build, gentle pinch and double press follow the configured HyperOS action (eraser, previous brush, palette or tool settings). Barrel slides adjust Canvas width or turn PDF pages. The SDK also supplies hover preference and barrel rotation on supported hardware. Pen haptics, screen-off notes and Scribe are system features. See the [Xiaomi integration guide](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1884) and [SDK registration and distribution](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1883).
+
 ## GitHub builds and releases
 
 Pull requests and pushes to `main` run the browser regression suite, Android lint and unit tests, and Windows desktop tests. The Actions run provides a Windows x64 portable ZIP and Android build artifacts, including an installable debug APK.

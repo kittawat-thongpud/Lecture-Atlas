@@ -130,6 +130,7 @@
     root.dataset.activeScreen = next;
     screen = next;
     window.lectureCanvas.onScreen(next);
+    window.lectureStylus.sync();
     if (next === 'map') window.lectureBoard.resume();
     const title = next === 'library' ? registry[window.lectureCatalog.scope].name :
       next === 'map' ? 'Board' : next === 'mini' ? 'Documents' : 'Canvas';

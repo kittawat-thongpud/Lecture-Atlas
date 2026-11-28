@@ -491,6 +491,7 @@
   let screen;
   let boardOrigin = 'library';
   let tool = 'pen';
+  let lastBrush = 'pen', previousBrush = 'pencil';
   let openPanel = null;
   let activeStroke = null;
   const strokeEndTimes = new WeakMap();
@@ -620,10 +621,10 @@
 
   function paintBroadNib(context, from, to, stroke) {
     const marker = stroke.tool === 'marker';
-    const angle = (Number.isFinite(stroke.angle) ? stroke.angle : (marker ? 78 : 45)) * Math.PI / 180;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
+    const baseAngle = Number.isFinite(stroke.angle) ? stroke.angle : (marker ? 78 : 45);
     const corners = [from, to].flatMap((point) => {
+      const angle = (baseAngle + (point.twist || 0)) * Math.PI / 180;
+      const cos = Math.cos(angle), sin = Math.sin(angle);
       const force = marker ? 1 : .38 + .85 * point.pressure ** pressureCurve(stroke.response);
       const length = stroke.width * force / 2;
       const side = length * (marker ? .25 : .19);
@@ -3419,6 +3420,7 @@
     return {
       x: (event.clientX - bounds.left) / bounds.width,
       y: (event.clientY - bounds.top) / bounds.height,
+      twist: window.lectureStylus.rotation(event),
       pressure: isPen && Number.isFinite(event.pressure) ? clamp(event.pressure, 0, 1) : .5,
       tilt: isPen ? clamp(1 - altitude / (Math.PI / 2), 0, 1) : 0,
       time: performance.timeOrigin + event.timeStamp
@@ -3560,7 +3562,7 @@
   }
 
   function renderInkCursor(event = lastInkPointer) {
-    if (!event || event.pointerType === 'touch' || canvasPage.drag || rulerDrag || tool === 'ruler') return hideInkCursor();
+    if (!event || event.pointerType === 'touch' || (event.pointerType === 'pen' && !window.lectureStylus.preview) || canvasPage.drag || rulerDrag || tool === 'ruler') return hideInkCursor();
     if (tool === 'lasso') {
       hideInkCursor();
       if (selectionTransform?.action === 'move') inkCanvas.dataset.cursor = 'selection-drag';
@@ -3580,7 +3582,9 @@
     box.setProperty('--cursor-width', `${width}px`);
     const height = activeTool === 'marker' ? width / 3 : activeTool === 'fountain' ? width * .58 : width;
     box.setProperty('--cursor-height', `${Math.max(3, height)}px`);
-    box.setProperty('--cursor-angle', `${settings[activeTool].angle || 0}deg`);
+    const nibTwist = activeTool === 'fountain' || activeTool === 'marker' ? window.lectureStylus.rotation(event) : 0;
+    box.setProperty('--cursor-angle', `${(settings[activeTool].angle || 0) + nibTwist}deg`);
+    box.setProperty('--cursor-color', activeTool === 'erase' ? 'var(--ink)' : paletteColor(inkColorFor(activeTool)));
     inkCursor.dataset.cursorTool = activeTool;
     inkCanvas.dataset.cursor = 'preview';
     inkCursor.hidden = false;
@@ -3992,6 +3996,11 @@
     if (!t) return a;
     if (t === 1) return b;
     const point = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    if (Number.isFinite(a.twist) || Number.isFinite(b.twist)) {
+      const start = a.twist || 0;
+      const delta = (((b.twist || 0) - start + 540) % 360) - 180;
+      point.twist = (start + t * delta + 360) % 360;
+    }
     for (const field of ['pressure', 'tilt', 'time']) {
       if (Number.isFinite(a[field]) && Number.isFinite(b[field])) point[field] = a[field] + (b[field] - a[field]) * t;
     }
@@ -4292,7 +4301,7 @@
     let point = readInkPoint(event, world.getBoundingClientRect());
     if (guide) point = projectToRuler(point, guide);
     const last = stroke.points.at(-1);
-    if (point.x !== last.x || point.y !== last.y) appendInkPoint(activeStroke, { ...point, pressure: last.pressure, tilt: last.tilt });
+    if (point.x !== last.x || point.y !== last.y) appendInkPoint(activeStroke, { ...point, pressure: last.pressure, tilt: last.tilt, twist: last.twist });
     finishInk();
   });
 
@@ -4362,8 +4371,13 @@
   document.addEventListener('pointercancel', (event) => {
     if (selectionTransform?.mode === 'handle' && selectionTransform.pointerId === event.pointerId) finishSelectionTransform(false);
   });
-  inkCanvas.addEventListener('pointerenter', renderInkCursor);
-  inkCanvas.addEventListener('pointerleave', hideInkCursor);
+  inkCanvas.addEventListener('pointerenter', event => {
+    // Chromium can enter the same element again with a compatibility mouse after pen hover.
+    if (event.pointerType !== 'mouse' || lastInkPointer?.pointerType !== 'pen') renderInkCursor(event);
+  });
+  inkCanvas.addEventListener('pointerleave', event => {
+    if (event.pointerType !== 'mouse' || lastInkPointer?.pointerType !== 'pen') hideInkCursor();
+  });
   const boardSizeObserver = new ResizeObserver(() => {
     renderView();
     redrawInk();
@@ -4451,7 +4465,7 @@
     hideRecognitionHold();
     renderPaper();
     redrawInk();
-    rememberCanvasPage();
+    queuePreferenceSave();
   }
 
   function onScreen(next) {
@@ -4487,6 +4501,8 @@
       return {
         ...stroke,
         points: encodePoints(stroke.points),
+        ...((stroke.tool === 'fountain' || stroke.tool === 'marker') && stroke.points.some(point => point.twist)
+          && { twistSamples: stroke.points.map(point => Math.round(point.twist || 0)) }),
         ...(stroke.tool === 'pencil' && stroke.points.some((point) => point.tilt > 0)
           && { tiltSamples: stroke.points.map((point) => Math.round((point.tilt || 0) * 100)) }),
         ...(Number.isFinite(timeOrigin) && stroke.points.every((point) => Number.isFinite(point.time))
@@ -4508,7 +4524,11 @@
       if (stroke.object === 'text' && (typeof stroke.text !== 'string' || !stroke.text.trim() || stroke.text.length > 1500
         || !Number.isFinite(stroke.fontSize) || stroke.fontSize <= 0)) return [];
       if (stroke.rotation !== undefined && !Number.isFinite(stroke.rotation)) return [];
-      const { erasures = [], tiltSamples, timeSamples, timeOrigin, imageAdjustment, ...data } = stroke;
+      const { erasures = [], tiltSamples, twistSamples, timeSamples, timeOrigin, imageAdjustment, ...data } = stroke;
+      if ((stroke.tool === 'fountain' || stroke.tool === 'marker') && Array.isArray(twistSamples)
+        && twistSamples.length === points.length && twistSamples.every(Number.isFinite)) {
+        points.forEach((point, index) => { point.twist = ((twistSamples[index] % 360) + 360) % 360; });
+      }
       if (stroke.tool === 'pencil' && Array.isArray(tiltSamples) && tiltSamples.length === points.length) {
         for (const [index, point] of points.entries()) {
           if (Number.isFinite(tiltSamples[index])) point.tilt = clamp(tiltSamples[index] / 100, 0, 1);
@@ -4657,7 +4677,8 @@
     boardOrigin = screen === 'map' ? 'map' : 'library';
     current = notebook;
     deck = new CanvasPages(notebook, notebook.selected);
-    tool = 'pen';
+    tool = lastBrush = 'pen';
+    previousBrush = 'pencil';
     resetView();
     show('canvas');
   }
@@ -4953,6 +4974,59 @@
     }
   }
 
+  function chooseTool(selection) {
+    finishInk();
+    finishSelectionTransform(false);
+    hideInkCursor();
+    if (selection === tool && settings[selection].max) {
+      setPanel(openPanel === 'tool' ? null : 'tool');
+      return;
+    }
+    if (selection !== tool) {
+      setBoardSelection([]);
+      clearWetInk();
+    }
+    const hideRuler = selection === 'ruler' && tool === 'ruler' && ruler.visible;
+    if (Object.hasOwn(selectedInkSlots, selection) && selection !== lastBrush) {
+      previousBrush = lastBrush;
+      lastBrush = selection;
+    }
+    tool = hideRuler ? 'pen' : selection;
+    if (selection === 'ruler') ruler.visible = !hideRuler;
+    renderInkPalette();
+    renderRuler();
+    setPanel(null);
+    renderSelectionFrame();
+  }
+
+  window.lectureStylus.bind(drawingPage, 'canvas', action => {
+    if (action === 'hoverChanged') return renderInkCursor();
+    if (activeStroke || inlineTextEdit || selectionTransform || rulerDrag || canvasPage.navigating) return;
+    if (action === 'toggleEraser') return chooseTool(tool === 'erase' ? lastBrush : 'erase');
+    if (action === 'previousBrush') return chooseTool(tool === lastBrush ? previousBrush : lastBrush);
+    if (action === 'nextBrush') {
+      const brushes = Object.keys(selectedInkSlots);
+      return chooseTool(brushes[(brushes.indexOf(tool) + 1) % brushes.length]);
+    }
+    if (action === 'settings' && settings[tool].max) return setPanel('tool');
+    const id = inkTargetTool();
+    const slot = selectedInkSlots[id];
+    if (action === 'palette' || action === 'nextColor') {
+      if (slot === undefined) return;
+      const next = action === 'palette' ? slot : (slot + 1) % inkWells.length;
+      return chooseInkSlot(inkWells[next], next);
+    }
+    if (action !== 'slideUp' && action !== 'slideDown') return;
+    const brush = settings[id];
+    if (!brush.max) return;
+    const width = clamp(brush.width + (action === 'slideUp' ? 1 : -1), brush.min, brush.max);
+    if (width === brush.width) return;
+    brush.width = width;
+    renderInkCursor();
+    boardStatus(brush.label + ' · ' + width);
+    queuePreferenceSave();
+  });
+
   function chooseInkSlot(button, slot) {
     const id = inkTargetTool();
     if (!Object.hasOwn(selectedInkSlots, id)) return;
@@ -5004,26 +5078,7 @@
     }
     finishInlineText();
     if (pageIndex !== undefined) return changePage(deck.pages[Number(pageIndex)]);
-    if (selection) {
-      finishInk();
-      finishSelectionTransform(false);
-      hideInkCursor();
-      if (selection === tool && settings[selection].max) {
-        setPanel(openPanel === 'tool' ? null : 'tool');
-        return;
-      }
-      if (selection !== tool) {
-        setBoardSelection([]);
-        clearWetInk();
-      }
-      const hideRuler = selection === 'ruler' && tool === 'ruler' && ruler.visible;
-      tool = hideRuler ? 'pen' : selection;
-      if (selection === 'ruler') ruler.visible = !hideRuler;
-      renderInkPalette();
-      renderRuler();
-      setPanel(null);
-      renderSelectionFrame();
-    }
+    if (selection) return chooseTool(selection);
     if (inkSlot !== undefined) return chooseInkSlot(button, Number(inkSlot));
     if (Object.hasOwn(eraserModes, eraseMode)) {
       settings.erase.mode = eraseMode;
@@ -5513,15 +5568,15 @@
   }
 
   const canvasSaveDelayMs = 900;
-  let pageLocationTimer;
-  function rememberCanvasPage() {
-    clearTimeout(pageLocationTimer);
-    pageLocationTimer = setTimeout(flushPageLocation, canvasSaveDelayMs);
+  let preferenceTimer;
+  function queuePreferenceSave() {
+    clearTimeout(preferenceTimer);
+    preferenceTimer = setTimeout(flushPreferenceSave, canvasSaveDelayMs);
   }
-  function flushPageLocation() {
-    if (!pageLocationTimer) return;
-    clearTimeout(pageLocationTimer);
-    pageLocationTimer = null;
+  function flushPreferenceSave() {
+    if (!preferenceTimer) return;
+    clearTimeout(preferenceTimer);
+    preferenceTimer = null;
     saveNotebooks();
   }
   let canvasSaveTimer;
@@ -5564,7 +5619,7 @@
   });
   function leaveCanvas() {
     persistVisibleCanvas();
-    flushPageLocation();
+    flushPreferenceSave();
   }
 
   function canvasRecord(notebook, index, number) {

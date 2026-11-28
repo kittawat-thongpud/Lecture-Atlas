@@ -11,6 +11,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -34,6 +36,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var browser: WebView
+    private val stylus by lazy { StylusInput(this) }
     private var hasArchive = false
     private var selectedFiles: ValueCallback<Array<Uri>>? = null
     private var cameraRequest: PermissionRequest? = null
@@ -62,7 +65,10 @@ class MainActivity : ComponentActivity() {
         val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, barColor)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true)
-        browser = WebView(this).apply {
+        browser = object : WebView(this) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+                stylus.key(event) || super.dispatchKeyEvent(event)
+        }.apply {
             setBackgroundColor(barColor)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -72,7 +78,7 @@ class MainActivity : ComponentActivity() {
             settings.useWideViewPort = true
             isHorizontalScrollBarEnabled = false
             isVerticalScrollBarEnabled = false
-            webViewClient = LectureAssetClient(assets) {
+            webViewClient = LectureAssetClient(assets, stylus::connect) {
                 if (hasArchive) startActivity(Intent(this@MainActivity, ArchiveActivity::class.java))
             }
             webChromeClient = inputClient()
@@ -187,7 +193,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        stylus.motion(event) || super.dispatchGenericMotionEvent(event)
+
     override fun onPause() {
+        stylus.resume(false)
         browser.onPause()
         super.onPause()
     }
@@ -195,9 +205,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         browser.onResume()
+        stylus.resume(true)
     }
 
     override fun onDestroy() {
+        stylus.disconnect()
         pendingLink?.destroy()
         pendingLink = null
         selectedFiles?.onReceiveValue(null)

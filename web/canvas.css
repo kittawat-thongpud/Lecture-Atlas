@@ -77,10 +77,10 @@
   @media (max-width: 370px) {
     #lecture-app-ui .lui-inline-text-tools [data-action="edit-selected-text"] { display: none; }
   }
-  #lecture-app-ui .lui-ink-cursor { position: absolute; z-index: 2; left: 0; top: 0; width: var(--cursor-width); height: var(--cursor-height); border: 1px solid var(--ink); border-radius: 50%; box-shadow: 0 0 0 1px var(--paper); transform: translate(var(--cursor-x), var(--cursor-y)) translate(-50%, -50%) rotate(var(--cursor-angle, 0deg)); pointer-events: none; }
-  #lecture-app-ui .lui-ink-cursor[data-cursor-tool="marker"] { border-radius: 2px; background: #ffc84f45; }
+  #lecture-app-ui .lui-ink-cursor { position: absolute; z-index: 2; left: 0; top: 0; width: var(--cursor-width); height: var(--cursor-height); border: 1px solid var(--cursor-color, var(--ink)); border-radius: 50%; box-shadow: 0 0 0 1px var(--paper); transform: translate(var(--cursor-x), var(--cursor-y)) translate(-50%, -50%) rotate(var(--cursor-angle, 0deg)); pointer-events: none; }
+  #lecture-app-ui .lui-ink-cursor[data-cursor-tool="marker"] { border-radius: 2px; background: color-mix(in srgb, var(--cursor-color) 25%, transparent); }
   #lecture-app-ui .lui-ink-cursor[data-cursor-tool="fountain"] { border-radius: 2px; }
-  #lecture-app-ui .lui-ink-cursor[data-cursor-tool="pencil"] { background: var(--ink); }
+  #lecture-app-ui .lui-ink-cursor[data-cursor-tool="pencil"] { background: var(--cursor-color); }
   #lecture-app-ui .lui-ink-cursor[data-cursor-tool="brush"] { border-style: dashed; }
   #lecture-app-ui .lui-ink-cursor[data-cursor-tool="erase"] { border-width: 1.5px; background: transparent; }
   #lecture-app-ui .lui-recognition-hold { display: flex; align-items: center; gap: 6px; position: absolute; z-index: 2; left: 0; top: 0; transform: translate(var(--hold-x), var(--hold-y)); min-height: 31px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 4px 12px var(--shadow); background: var(--chrome); color: var(--brand); font-size: 12px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }

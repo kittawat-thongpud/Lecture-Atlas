@@ -36,6 +36,7 @@
     for (const node of ownedInert) if (!excluded.has(node)) { node.inert = false; ownedInert.delete(node); }
     for (const node of excluded) if (!node.inert) { node.inert = true; ownedInert.add(node); }
     document.documentElement.classList.toggle('lecture-panel-open', Boolean(layer));
+    window.lectureStylus?.sync();
     if (layer && !listeners) {
       listeners = new AbortController();
       for (const type of ['pointerdown','pointermove','pointerup','pointercancel','mousedown','mouseup','click','dblclick',

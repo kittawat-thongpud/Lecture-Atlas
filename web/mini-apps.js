@@ -486,7 +486,11 @@
       render();
     });
     observer.observe(sheet);
-    pdfCleanup = () => { observer.disconnect(); renderTask?.cancel(); documentPdf?.destroy().catch(() => {}); };
+    const unbindPen = window.lectureStylus.bind(pane, 'pdf', action => {
+      if (action === 'slideUp') changePage(page - 1);
+      if (action === 'slideDown') changePage(page + 1);
+    });
+    pdfCleanup = () => { unbindPen(); observer.disconnect(); renderTask?.cancel(); documentPdf?.destroy().catch(() => {}); };
     (async () => {
       try {
         if (!documentPdf) {

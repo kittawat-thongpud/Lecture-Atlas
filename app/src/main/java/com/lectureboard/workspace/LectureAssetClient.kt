@@ -12,8 +12,14 @@ import java.io.IOException
 /** Local HTTPS origin for WebView storage, camera, ES modules and recognition workers. */
 internal class LectureAssetClient(
     private val assets: AssetManager,
+    private val onWorkspaceLoaded: (WebView) -> Unit,
     private val openArchive: () -> Unit,
 ) : WebViewClient() {
+
+    override fun onPageFinished(view: WebView, url: String) {
+        val uri = Uri.parse(url)
+        if (isAppOrigin(uri) && uri.path in setOf("/", "/index.html")) onWorkspaceLoaded(view)
+    }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (!request.isForMainFrame) return false
@@ -67,7 +73,8 @@ internal class LectureAssetClient(
 
     companion object {
         private const val HOST = "appassets.androidplatform.net"
-        const val INDEX = "https://$HOST/index.html"
+        const val ORIGIN = "https://$HOST"
+        const val INDEX = "$ORIGIN/index.html"
         private const val ARCHIVE = "https://lecture.invalid/archive"
         fun isAppOrigin(uri: Uri) = uri.scheme == "https" && uri.host == HOST && uri.port in setOf(-1, 443)
     }
