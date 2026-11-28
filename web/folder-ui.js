@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  function drag(page, move) {
+  function drag(page, move, showActions) {
     const holdMs = 360, scrollSlop = 9, edgeZone = 52;
     const dropMs = 220;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -8,6 +8,7 @@
     let source, target, gesture, timer, frame, ghost, settling, suppressClick;
     const cardFrom = node => node.closest?.('.lc-doc-open, .lc-album')?.closest('[data-item-kind]');
     function clear() {
+      gesture?.menu?.close();
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       source?.classList.remove('lf-dragging');
@@ -70,6 +71,7 @@
       const {x, y} = gesture;
       positionGhost(x, y);
       highlight(document.elementFromPoint(x, y));
+      if (gesture.menu) return;
       const scroller = getComputedStyle(results).overflowY === 'visible' ? workspace : results;
       const rect = scroller.getBoundingClientRect();
       const dy = y < rect.top + edgeZone ? Math.max(-edgeZone,y - rect.top - edgeZone) : Math.min(edgeZone,Math.max(0, y - rect.bottom + edgeZone));
@@ -99,6 +101,12 @@
       title.textContent = source.querySelector('.lc-info strong').textContent;
       ghost.append(icon, title);
       page.append(ghost);
+      if (!gesture.mouse) {
+        gesture.menu = showActions(source, gesture.x, gesture.y, () => {
+          suppressClick = true;
+          clear();
+        });
+      }
       track();
     }
     function start(node, id, x, y, mouse = false) {
@@ -112,8 +120,13 @@
     function travel(x, y, event) {
       if (!gesture) return;
       gesture.x = x; gesture.y = y;
+      const moved = Math.hypot(x - gesture.startX, y - gesture.startY) > scrollSlop;
+      if (gesture.menu && moved) {
+        gesture.menu.close();
+        gesture.menu = null;
+      }
       if (!gesture.active) {
-        if (Math.hypot(x - gesture.startX, y - gesture.startY) <= scrollSlop) return;
+        if (!moved) return;
         if (!gesture.mouse) { clear(); return; }
         lift();
         if (!source) return;
@@ -125,9 +138,16 @@
       if (!gesture) return;
       if (!gesture.active) { clear(); return; }
       if (event.cancelable) event.preventDefault();
+      suppressClick = true;
+      if (gesture.menu) {
+        const menu = gesture.menu;
+        gesture.menu = null;
+        clear();
+        menu.released();
+        return;
+      }
       positionGhost(x, y);
       highlight(document.elementFromPoint(x, y));
-      suppressClick = true;
       finish();
     }
     // Let an immediate swipe scroll the gallery. A stationary hold takes ownership of the drag.
@@ -161,9 +181,16 @@
     function cancelled(e) { if (e.pointerType !== 'touch' && gesture?.id === e.pointerId) clear(); }
     page.addEventListener('pointercancel', cancelled);
     page.addEventListener('lostpointercapture', cancelled);
-    page.addEventListener('contextmenu', e => { if (gesture && !gesture.mouse) e.preventDefault(); });
+    page.addEventListener('contextmenu', e => {
+      const card = e.target.closest?.('.lc-doc, .lf-card');
+      if (!card) return;
+      e.preventDefault();
+      if (gesture && !gesture.mouse) return;
+      reset();
+      showActions(card, e.clientX, e.clientY);
+    });
     page.addEventListener('click', e => {
-      if (suppressClick) { e.preventDefault(); e.stopImmediatePropagation(); suppressClick = false; }
+      if (suppressClick && cardFrom(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); suppressClick = false; }
     }, true);
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape' && gesture) { suppressClick = true; reset(); e.preventDefault(); }

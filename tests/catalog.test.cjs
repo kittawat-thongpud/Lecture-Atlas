@@ -777,6 +777,97 @@ test('editor history replays and autosaves text, HTML, PDF pages and boards', as
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
+test('Library confirms recursive deletion by right click and single document deletion by touch hold', async t => {
+  const page = await workspace(t, {width:1000,height:800});
+  await button(page, 'New').click(); await button(page, 'New note').click();
+  await page.getByLabel('Document title').fill('Keep outside');
+  await button(page, 'Back').click();
+  const child = await page.evaluate(async () => {
+    const parent = await lectureGroups.create('Coursework');
+    const child = await lectureGroups.create('Week one', 'library', parent);
+    await lectureCanvas.create(parent);
+    await lectureBoard.create(child);
+    await lectureMiniApps.create('html', child);
+    await lectureMiniApps.create('note', child);
+    return child;
+  });
+  const chooser = page.waitForEvent('filechooser');
+  const imported = page.evaluate(folder => lectureMiniApps.create('pdf', folder), child);
+  await (await chooser).setFiles(path.join(__dirname,'fixtures','two-pages.pdf')); await imported;
+  await page.reload();
+  const folder = card(page, 'Coursework');
+  const itemDelete = page.getByRole('menuitem', {name:'Delete'});
+  const dialog = page.locator('.lc-delete-dialog');
+  await folder.click({button:'right'}); await itemDelete.click();
+  assert.match(await dialog.innerText(), /Coursework/);
+  assert.match(await dialog.innerText(), /subfolders, and all documents/);
+  await dialog.getByRole('button', {name:'Cancel'}).click();
+  await folder.click(); await card(page,'Week one').click();
+  for (const title of ['Untitled Board', 'Untitled HTML', 'Untitled note', 'two-pages']) await card(page,title).waitFor();
+  await page.reload();
+  await folder.click({button:'right'}); await itemDelete.click();
+  await dialog.getByRole('button', {name:'Delete'}).click();
+  await folder.waitFor({state:'hidden'});
+  const outside = card(page,'Keep outside');
+  await outside.waitFor();
+  const catalogState = () => page.evaluate(async () => ({
+    canvases: lectureCanvas.catalog().length, boards: lectureBoard.catalog().length,
+    docs: (await lectureMiniApps.catalog()).map(d => d.title),
+    folders: (await lectureGroups.read()).groups.length, pending: (await lectureGroups.read()).deleting
+  }));
+  const expected = {canvases:0, boards:0, docs:['Keep outside'], folders:0, pending:[]};
+  assert.deepEqual(await catalogState(), expected);
+  await page.reload(); await outside.waitFor();
+  assert.deepEqual(await catalogState(), expected);
+  const point = await outside.boundingBox();
+  const input = await page.context().newCDPSession(page);
+  await input.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await input.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x+30,y:point.y+30}]});
+  await itemDelete.waitFor();
+  await input.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await itemDelete.click();
+  assert.match(await dialog.innerText(), /Keep outside/);
+  await dialog.getByRole('button',{name:'Delete'}).click();
+  await page.getByText('No unfiled documents yet.').waitFor();
+  assert.deepEqual((await catalogState()).docs, []);
+});
+
+test('Library resumes confirmed deletion after reopening and refreshes a surviving Board reference', async t => {
+  const page = await workspace(t, {width:1000,height:800});
+  await button(page,'New').click(); await button(page,'New note').click();
+  await page.getByLabel('Document title').fill('Reading');
+  await page.getByLabel('Note body').fill('First lecture');
+  await button(page,'Back').click(); await card(page,'Reading').waitFor();
+  const id = await page.evaluate(async () => {
+    const [doc] = await lectureMiniApps.catalog('note');
+    const family = await lectureGroups.create('Filed');
+    await lectureGroups.assign('note', doc.id, family);
+    localStorage.setItem('lecture-mind-map-v1/study', JSON.stringify({id:'study',title:'Outline',tags:[],links:[],
+      nodes:[{id:'reference',kind:'note',ref:doc.id,title:doc.title,x:45,y:50}]}));
+    await lectureBoardReference.prepare(doc);
+    // The confirmation was committed, but the app closed before file cleanup.
+    await lectureGroups.markDeleted('folder', family);
+    return doc.id;
+  });
+  await page.reload();
+  const board = card(page,'Outline');
+  await board.waitFor();
+  await board.getByText('Source unavailable', {exact:true}).waitFor();
+  await board.click();
+  await button(page,'Select Reading').getByText('Source unavailable').waitFor();
+  assert.deepEqual(await page.evaluate(() => lectureMiniApps.catalog('note')), []);
+  const savedCopy = await page.evaluate(async id => {
+    const db = await new Promise(resolve => { const req = indexedDB.open('lecture-previews'); req.onsuccess = () => resolve(req.result); });
+    const exists = await new Promise(resolve => {
+      const req = db.transaction('copies').objectStore('copies').count('board-note-pages/' + id);
+      req.onsuccess = () => resolve(req.result);
+    });
+    db.close();
+    return exists;
+  }, id);
+  assert.equal(savedCopy, 0);
+});
+
 test('a touch drag files an immediately saved blank Canvas', async t => {
   const page = await workspace(t, { width: 420, height: 800 });
   const click = name => button(page, name).click();

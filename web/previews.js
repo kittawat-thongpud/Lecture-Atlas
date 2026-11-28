@@ -19,9 +19,9 @@
   async function access(key, entry) {
     const db = await storage();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction('copies', entry ? 'readwrite' : 'readonly');
+      const tx = db.transaction('copies', entry === undefined ? 'readonly' : 'readwrite');
       const store = tx.objectStore('copies');
-      const request = entry ? store.put(entry, key) : store.get(key);
+      const request = entry === null ? store.delete(key) : entry ? store.put(entry, key) : store.get(key);
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = () => reject(tx.error);
     });
@@ -83,6 +83,12 @@
   }
   window.lecturePreviews = {
     copy, schedule, flush, element, textCopy, sourceKey,
+    forget(key) {
+      clearTimeout(scheduled.get(key)?.timer);
+      scheduled.delete(key);
+      pending.delete(key);
+      return access(key, null);
+    },
     committed(doc) { events.dispatchEvent(new CustomEvent('commit', { detail: sourceKey(doc) })); },
     published(source, markup) { events.dispatchEvent(new CustomEvent('preview', { detail: { source, markup } })); },
     onPublished(listener) { events.addEventListener('preview', e => listener(e.detail)); },

@@ -41,12 +41,13 @@
     }
     return pages;
   }
+  const notePagesKey = id => 'board-note-pages/' + id;
   async function prepare(doc) {
     if (doc?.kind !== 'note') return;
     if (!preparedNotes.has(doc)) {
       const entry = {};
       preparedNotes.set(doc, entry);
-      entry.ready = window.lecturePreviews.copy('board-note-pages/' + doc.id, '1/' + (doc.previewRevision || doc.updatedAt),
+      entry.ready = window.lecturePreviews.copy(notePagesKey(doc.id), '1/' + (doc.previewRevision || doc.updatedAt),
         async () => paginateNote(await window.lectureMiniApps.noteBody(doc.id))).then(pages => { entry.pages = pages; })
         .catch(error => { preparedNotes.delete(doc); throw error; });
     }
@@ -147,5 +148,6 @@
     parent.append(dialog);
     window.lecturePanels.showDialog(dialog);
   }
-  window.lectureBoardReference = { supports: kind => kinds.has(kind), prepare, count, settings, remember, initialAspect, paint, configure };
+  window.lectureBoardReference = { supports: kind => kinds.has(kind), prepare, count, settings, remember, initialAspect, paint, configure,
+    forgetNote: id => window.lecturePreviews.forget(notePagesKey(id)) };
 })();

@@ -732,6 +732,7 @@ for (const kind of ['Board','Canvas']) test(kind + ' pans and zooms around the p
   const surface = active.locator(kind === 'Board' ? '.lb-viewport' : '.lui-surface');
   const world = active.locator(kind === 'Board' ? '.lb-world' : '.lui-board-world');
   const indicator = active.locator('.lui-zoom-value');
+  await world.waitFor({state:'visible'});
   const box = await surface.boundingBox();
   const x = Math.round(box.x + box.width * .63), y = Math.round(box.y + box.height * .62);
   const bounds = () => world.boundingBox();
@@ -769,6 +770,55 @@ for (const kind of ['Board','Canvas']) test(kind + ' pans and zooms around the p
   assert.equal(await indicator.textContent(),'100%');
   assert(Math.abs((await bounds()).x-before.x) < 1);
   if (kind === 'Canvas') assert(await active.locator('[data-action="undo-ink"]').isDisabled());
+});
+
+test('pen-only Selector uses fingers to pan and pinch, and the pen to select', async t => {
+  const page = await workspace(t);
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', {get: () => 'Mozilla/5.0 (Linux; Android 14; Tablet)'}));
+  await page.reload();
+  await create(page, 'New Canvas');
+  const input = await page.context().newCDPSession(page);
+  const pen = (type,x,y) => input.send('Input.dispatchMouseEvent', {type,x,y, pointerType:'pen',
+    button:'left', buttons:type === 'mouseReleased' ? 0 : 1, clickCount:1});
+  const touch = (type,touchPoints) => input.send('Input.dispatchTouchEvent', {type,touchPoints});
+  const path = [{x:350,y:315}, {x:660,y:315}, {x:660,y:520}, {x:350,y:520}, {x:350,y:315}];
+  const touchLasso = async () => {
+    await touch('touchStart',[path[0]]);
+    for (const point of path.slice(1)) await touch('touchMove',[point]);
+    await touch('touchEnd',[]);
+  };
+  await pen('mousePressed',450,410); await pen('mouseMoved',560,410); await pen('mouseReleased',560,410);
+  assert(await page.locator('#lui-pen-only').isChecked());
+  await page.locator('[data-tool="lasso"]').click();
+  const world = page.locator('.lui-board-world'), frame = page.locator('.lui-surface .lui-selection-frame');
+  const before = await world.boundingBox();
+  await touch('touchStart',[path[0]]);
+  await touch('touchMove',[{x:395,y:335}]);
+  await touch('touchEnd',[]);
+  assert.ok(Math.abs((await world.boundingBox()).x - before.x - 45) < 2);
+  assert.ok(Math.abs((await world.boundingBox()).y - before.y - 20) < 2);
+  const zoom = page.getByRole('main').locator('.lui-zoom-value');
+  await zoom.click();
+  await touchLasso();
+  assert.equal(await frame.isVisible(), false);
+  await pen('mousePressed',350,315);
+  for (const point of path.slice(1)) await pen('mouseMoved',point.x,point.y);
+  await pen('mouseReleased',350,315);
+  await frame.waitFor();
+  const contacts = span => [{x:500-span,y:410,id:1},{x:500+span,y:410,id:2}];
+  await touch('touchStart',contacts(35)); await touch('touchMove',contacts(70)); await touch('touchEnd',[]);
+  assert.equal(await zoom.innerText(),'200%');
+  assert(await frame.isVisible());
+  await zoom.click();
+  await button(page, 'Canvas menu').click(); await button(page, 'Configuration').click();
+  const dialog = page.getByRole('dialog', {name:'Canvas configuration'});
+  await dialog.getByRole('button', {name:'Drawing'}).click();
+  await dialog.getByLabel('Draw with pen only').uncheck();
+  await dialog.getByRole('button', {name:'Apply'}).click();
+  await page.mouse.click(320,300);
+  await frame.waitFor({state:'hidden'});
+  await touchLasso();
+  await frame.waitFor();
 });
 
 test('two fingers take over a card drag without committing the tentative move', async t => {

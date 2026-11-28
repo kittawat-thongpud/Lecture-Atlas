@@ -119,6 +119,14 @@
       open: () => open(record.id)
     }));
   }
+  async function remove(id) {
+    localStorage.removeItem(prefix + id);
+    unsaved.delete(id);
+    indexReferences({ id, nodes: [] });
+    boardLinks.delete(id);
+    await previews.flush(prefix + id);
+    await previews.forget(key({kind: 'map', id}));
+  }
   function open(id) {
     if (!id) return window.lectureCatalog.open('map');
     board = savedBoards().find(record => record.id === id);
@@ -172,7 +180,7 @@
     applySize(card, node, doc);
     const head = el('span', 'lb-node-head');
     head.append(art(node.kind), el('strong', '', title));
-    const body = el('span', 'lb-preview', kindName(node.kind));
+    const body = el('span', 'lb-preview', doc ? kindName(node.kind) : 'Source unavailable');
     body.dataset.source = key({ kind: node.kind, id: node.ref });
     if (doc && reference.supports(node.kind)) {
       card.classList.add('lb-paged-card');
@@ -864,5 +872,5 @@
     window.lectureShowScreen('library');
     return true;
   }
-  window.lectureBoard = { open, create, resume, back, catalog, previewNode };
+  window.lectureBoard = { open, create, remove, resume, back, catalog, previewNode };
 })();

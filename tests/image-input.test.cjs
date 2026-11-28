@@ -119,6 +119,78 @@ test('Crop and Perspective share the cropped image and preserve a fixed output f
   assert.deepEqual(rendered.center, [0,170,85,255]);
 });
 
+test('Create image from selection includes the cropped photo alone and together with overlaid ink', async t => {
+  const page = await canvas(t);
+  const png = await page.evaluate(() => {
+    const c = Object.assign(document.createElement('canvas'), {width: 200, height: 120});
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 50, 120);
+    ctx.fillStyle = '#00be61'; ctx.fillRect(50, 0, 150, 120);
+    return c.toDataURL().split(',')[1];
+  });
+  await action(page, 'insert-menu').click();
+  await action(page, 'board-insert-image').click();
+  const picker = page.waitForEvent('filechooser');
+  await action(page, 'image-device').click();
+  await (await picker).setFiles({name:'photo.png', mimeType:'image/png', buffer:Buffer.from(png,'base64')});
+  await page.getByText('Image placed', {exact:true}).waitFor();
+  const frame = page.locator('.lui-surface .lui-selection-frame');
+  const openMenu = async () => {
+    const b = await frame.boundingBox();
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2, {button:'right'});
+  };
+  await openMenu();
+  await action(page, 'context-edit-image').click();
+  const source = page.locator('.lui-image-editor-source');
+  const corner = await source.getByRole('button', {name:'Top left corner'}).boundingBox();
+  const startX = corner.x + corner.width / 2, startY = corner.y + corner.height / 2;
+  await page.mouse.move(startX,startY); await page.mouse.down();
+  await page.mouse.move(startX + (await source.boundingBox()).width * .35,startY, {steps:4}); await page.mouse.up();
+  await action(page, 'apply-image-edit').click();
+  await page.getByText('Image updated', {exact:true}).waitFor();
+  const original = await frame.boundingBox();
+  await openMenu();
+  await action(page, 'context-create-image').click();
+  await page.getByText('Editable image created', {exact:true}).waitFor();
+  const {x,y,width,height} = original;
+  await page.locator('[data-tool="pen"]').click();
+  await page.mouse.move(x + width * .25, y + height / 2); await page.mouse.down();
+  await page.mouse.move(x + width * .75, y + height / 2, {steps:6}); await page.mouse.up();
+  await page.locator('[data-tool="lasso"]').click();
+  await page.mouse.move(x-4,y-4); await page.mouse.down();
+  for (const [px,py] of [[x+width+4,y-4],[x+width+4,y+height+4],[x-4,y+height+4],[x-4,y-4]]) {
+    await page.mouse.move(px,py,{steps:5});
+  }
+  await page.mouse.up();
+  await openMenu();
+  await page.getByText('2 selected', {exact:true}).waitFor();
+  await action(page, 'context-create-image').click();
+  await action(page, 'leave-board').click();
+  const colors = await page.evaluate(async () => {
+    const {media, ink} = JSON.parse(localStorage.getItem('lecture-board-library-v1'));
+    const photos = ink[0][1].filter(item => item.object === 'image');
+    const results = [];
+    for (const item of photos.slice(1)) {
+      const image = new Image(); image.src = new Map(media).get(item.asset); await image.decode();
+      const c = Object.assign(document.createElement('canvas'), {width:image.width,height:image.height});
+      const ctx = c.getContext('2d'); ctx.drawImage(image,0,0);
+      const data = ctx.getImageData(0,0,c.width,c.height).data;
+      let red = 0, green = 0, ink = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i+3] < 150) continue;
+        if (data[i] > 150 && data[i+1] < 65) red++;
+        if (data[i+1] > 140 && data[i] < 60) green++;
+        if (data[i+1] < 120 && data[i] < 120) ink++;
+      }
+      results.push({red,green,ink});
+    }
+    return results;
+  });
+  assert.equal(colors.length, 2);
+  for (const color of colors) { assert.ok(color.green > 1000); assert.equal(color.red, 0); }
+  assert.ok(colors[1].ink > colors[0].ink + 30, JSON.stringify(colors));
+});
+
 test('existing crop and perspective edits retain their dimensions, color and rotation', async t => {
   const page = await canvas(t);
   const edits = await page.evaluate(() => {

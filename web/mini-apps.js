@@ -161,10 +161,12 @@
     if (node) node.textContent = message;
   }
 
-  const writing = new Set();
-  async function flush(id) {
-    if (writing.has(id)) return;
-    writing.add(id);
+  const writing = new Map();
+  function flush(id) {
+    if (!writing.has(id)) writing.set(id, flushPending(id).finally(() => writing.delete(id)));
+    return writing.get(id);
+  }
+  async function flushPending(id) {
     try {
       while (pending.has(id)) {
         const doc = pending.get(id);
@@ -175,9 +177,33 @@
     } catch {
       rememberPending();
       if (view?.doc?.id === id) status('Couldn’t save. Check device storage and try again.');
-    } finally {
-      writing.delete(id);
     }
+  }
+
+  async function remove(id) {
+    await prepare();
+    await writing.get(id);
+    const connection = await db();
+    await new Promise((resolve, reject) => {
+      const tx = connection.transaction(['documents', 'catalog', 'files'], 'readwrite');
+      const files = tx.objectStore('files');
+      tx.objectStore('documents').delete(id);
+      tx.objectStore('catalog').delete(id);
+      files.delete(id);
+      files.delete('text-preview/' + id);
+      const cursors = files.openKeyCursor(IDBKeyRange.bound('thumbnail/', 'thumbnail/\uffff'));
+      cursors.onsuccess = () => {
+        const cursor = cursors.result;
+        if (!cursor) return;
+        const [, , owner] = cursor.key.split('/');
+        if (owner === id) files.delete(cursor.key);
+        cursor.continue();
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || new Error('Couldn’t delete this document.'));
+    });
+    pending.delete(id);
+    rememberPending();
   }
 
   function snapshot(doc) {
@@ -583,8 +609,9 @@
         const image = canvas.toDataURL('image/png');
         const connection = await db();
         await new Promise((resolve, reject) => {
-          const tx = connection.transaction('files', 'readwrite');
-          tx.objectStore('files').put(image, key);
+          const tx = connection.transaction(['documents', 'files'], 'readwrite');
+          const exists = tx.objectStore('documents').getKey(id);
+          exists.onsuccess = () => { if (exists.result !== undefined) tx.objectStore('files').put(image, key); };
           tx.oncomplete = resolve;
           tx.onabort = () => reject(tx.error);
         });
@@ -616,5 +643,5 @@
     });
   }
   async function noteBody(id) { return (pending.get(id) || await read('documents', id))?.body || ''; }
-  window.lectureMiniApps = { open, create, close, back, catalog, documents, tagEditor, pdfThumbnail, previewBody, noteBody };
+  window.lectureMiniApps = { open, create, close, back, catalog, documents, remove, tagEditor, pdfThumbnail, previewBody, noteBody };
 })();

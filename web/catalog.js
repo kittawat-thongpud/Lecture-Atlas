@@ -24,6 +24,9 @@
   let scope = 'library', folderId = null, query = '';
   let catalog = null, generation = 0, editTarget = null;
   let openTool = null, running = null;
+  const itemMenu = find('.lc-item-menu');
+  const deleteDialog = document.querySelector('.lc-delete-dialog');
+  let itemActions, deletionTarget, cleaning;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -256,6 +259,7 @@
     return normalize(query).split(/\s+/).map(word => word.replace(/^#+/, '')).filter(Boolean);
   }
   function draw() {
+    if (itemActions) itemActions.dismiss();
     header();
     if (!catalog) return;
     const words = terms();
@@ -299,6 +303,15 @@
         window.lectureGroups.ensureCanvasGroups(canvases).then(() => window.lectureGroups.read())
       ]);
       if (ticket !== generation || page.hidden) return;
+      if (storage.deleting.length) {
+        catalog = null;
+        results.replaceChildren();
+        updateActions();
+        cleaning ||= finishDeletions(storage.deleting).finally(() => { cleaning = null; });
+        await cleaning;
+        if (ticket === generation && !page.hidden) return render();
+        return;
+      }
       releaseImages();
       referenceSources = new Map([...canvases, ...mini].map(doc => [window.lecturePreviews.sourceKey(doc), doc]));
       catalog = index([...canvases, ...boards, ...mini], storage, selectedScope);
@@ -512,12 +525,98 @@
     try { await moveItem(item, destination); await render(); return true; }
     catch (error) { status.textContent = error.message || 'Couldn’t move this item.'; return false; }
   }
-  const resetDrag = window.lectureFolderUI.drag(page, fileItem);
+  async function finishDeletions(keys) {
+    for (const key of keys) {
+      const split = key.indexOf('/');
+      const kind = key.slice(0, split), id = key.slice(split + 1);
+      const owner = kind === 'map' ? window.lectureBoard : kind === 'canvas' ? window.lectureCanvas : window.lectureMiniApps;
+      await owner.remove(id);
+      if (kind === 'note') await window.lectureBoardReference.forgetNote(id);
+      await window.lectureGroups.unassign(kind, id);
+      window.lecturePreviews.committed({ kind, id });
+    }
+  }
+
+  function showActions(card, x, y, cancelHold) {
+    itemActions?.dismiss();
+    const opener = card.querySelector('.lc-doc-open, .lc-album');
+    const rect = opener.getBoundingClientRect();
+    const target = { kind: card.dataset.itemKind, id: card.dataset.itemId, title: card.querySelector('.lc-info strong').textContent };
+    if (!x && !y) { x = rect.left + rect.width / 2; y = rect.top + rect.height / 2; }
+    itemMenu.hidden = false;
+    const margin = 8;
+    itemMenu.style.left = Math.max(margin, Math.min(x, innerWidth - itemMenu.offsetWidth - margin)) + 'px';
+    itemMenu.style.top = (y + margin + itemMenu.offsetHeight <= innerHeight ? y + margin : Math.max(margin, y - itemMenu.offsetHeight - margin)) + 'px';
+    function close() {
+      if (itemActions !== actions) return;
+      itemMenu.hidden = true;
+      window.lecturePanels.release(itemMenu);
+      itemActions = null;
+    }
+    function dismiss() {
+      close();
+      cancelHold?.();
+      opener.focus({ preventScroll: true });
+    }
+    const actions = { target, opener, close, dismiss,
+      released() {
+        cancelHold = null;
+        window.lecturePanels.release(itemMenu);
+        window.lecturePanels.open(itemMenu, dismiss);
+      }
+    };
+    itemActions = actions;
+    window.lecturePanels.open(itemMenu, dismiss, { also: cancelHold ? [card] : [] });
+    return actions;
+  }
+  itemMenu.querySelector('[data-delete-item]').addEventListener('click', () => {
+    if (!itemActions) return;
+    const { target, opener } = itemActions;
+    itemActions.dismiss();
+    deletionTarget = { ...target, opener };
+    deleteDialog.querySelector('h2').textContent = 'Delete “' + target.title + '”?';
+    deleteDialog.querySelector('.lc-delete-message').textContent = target.kind === 'folder'
+      ? 'This will permanently delete this folder, its subfolders, and all documents inside.'
+      : target.kind === 'map' ? 'This will permanently delete this Board. Its source documents will stay in your Library.'
+      : 'This will permanently delete this document from your Library.';
+    deleteDialog.querySelector('[role="alert"]').hidden = true;
+    deleteDialog.returnValue = '';
+    deleteDialog.querySelector('[value="delete"]').disabled = false;
+    window.lecturePanels.showDialog(deleteDialog);
+  });
+  deleteDialog.querySelector('form').addEventListener('submit', async event => {
+    if (event.submitter?.value !== 'delete') return;
+    event.preventDefault();
+    const target = deletionTarget;
+    if (!target || event.submitter.disabled) return;
+    event.submitter.disabled = true;
+    try {
+      await window.lectureGroups.markDeleted(target.kind, target.id);
+      if (deleteDialog.open && deletionTarget === target) deleteDialog.close('delete');
+      cutItem = null;
+      if (!page.hidden) await render();
+    } catch (error) {
+      if (deletionTarget !== target || !deleteDialog.open) return;
+      const message = deleteDialog.querySelector('[role="alert"]');
+      message.textContent = error.message || 'Couldn’t delete this item.';
+      message.hidden = false;
+      deleteDialog.querySelector('[value="delete"]').disabled = false;
+    }
+  });
+  deleteDialog.addEventListener('close', () => {
+    if (deleteDialog.open) return;
+    if (!page.hidden) (deleteDialog.returnValue === 'delete' ? input : deletionTarget?.opener)?.focus({preventScroll:true});
+    deletionTarget = null;
+  });
+  const resetDrag = window.lectureFolderUI.drag(page, fileItem, showActions);
   let cutItem = null;
   document.addEventListener('keydown', async event => {
     if (page.hidden || !window.lecturePanels.allows(page) || window.lectureShortcuts.typing(event)) return;
     const tile = event.target.closest('.lc-album, .lc-doc-open')?.parentElement;
-    if (window.lectureShortcuts.matches('library.cut', event) && tile) {
+    if (tile && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      event.preventDefault();
+      showActions(tile, 0, 0);
+    } else if (window.lectureShortcuts.matches('library.cut', event) && tile) {
       event.preventDefault();
       cutItem = { kind: tile.dataset.itemKind, id: tile.dataset.itemId };
       status.textContent = 'Open a destination folder and paste.';
@@ -527,6 +626,7 @@
     }
   });
   function leave() {
+    itemActions?.dismiss();
     resetDrag();
     previewObserver.disconnect();
     results.replaceChildren();

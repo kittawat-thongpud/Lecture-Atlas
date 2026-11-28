@@ -1856,7 +1856,7 @@
     find('[data-action="context-equation"]').disabled = !equationSources().length;
     find('.lui-equation-action-label').textContent = item?.object === 'equation' ? 'Edit equation' : 'Convert to Equation';
     find('[data-action="context-edit-image"]').hidden = item?.object !== 'image';
-    find('[data-action="context-create-image"]').hidden = !selectedStrokes.some(editableInk);
+    find('[data-action="context-create-image"]').hidden = !count;
     setPanel('context');
     showContextPage('actions');
     contextMenu.querySelector('button:not(:disabled)').focus({ preventScroll: true });
@@ -2955,11 +2955,37 @@
     }
   });
 
-  function createImageFromSelection() {
-    const items = history().filter((item) => selectedStrokes.includes(item) && editableInk(item));
+  function waitForCanvasMedia(items, dark, background) {
+    const images = new Set(items.map(item => item.asset).filter(Boolean));
+    if (background) images.add(background);
+    return Promise.all([
+      ...Array.from(images, key => boardImages.get(key)?.ready),
+      ...items.filter(item => item.object === 'equation').map(item => equationImage(item.source, paletteColor(item.color, dark)).ready)
+    ]);
+  }
+
+  async function createImageFromSelection() {
+    const entries = history();
+    const selected = new Set(selectedStrokes);
+    const items = entries.filter(item => selected.has(item));
     if (!items.length) return;
     const frame = pointBounds(items.flatMap(strokeOutline));
-    const margin = Math.max(5, ...items.map((item) => item.width));
+    const size = { ...canvasSize }, dark = darkPaper;
+    const masks = subsequentErasures(entries, items, size);
+    const anchor = boardInsertionAnchor();
+    const gap = 22;
+    const beside = frame.right + gap + imageBox.width <= size.width;
+    const target = { ...anchor, centered: false,
+      x: (beside ? frame.right + gap : frame.left) / size.width,
+      y: (beside ? frame.top : frame.bottom + gap) / size.height };
+    setPanel(null);
+    await waitForCanvasMedia(items, dark);
+    if (deletedPages.has(target.page)) return;
+    if (items.some(item => item.object === 'image' && !boardImages.get(item.asset)?.image)) {
+      if (screen === 'canvas' && target.key === inkKey()) boardStatus('Couldn’t create image. A selected image is unavailable.');
+      return;
+    }
+    const margin = items.reduce((pad, item) => Math.max(pad, item.width), 5);
     const width = Math.max(2, frame.width + 2 * margin);
     const height = Math.max(2, frame.height + 2 * margin);
     const raster = document.createElement('canvas');
@@ -2967,17 +2993,15 @@
     raster.width = Math.max(1, Math.round(width * scale));
     raster.height = Math.max(1, Math.round(height * scale));
     const context = raster.getContext('2d');
-    const masks = subsequentErasures(history(), items);
     context.scale(scale, scale);
     context.translate(margin - frame.left, margin - frame.top);
     // Draw highlights first, matching the canvas layers.
     const ordered = [...items.filter((item) => item.tool === 'marker'), ...items.filter((item) => item.tool !== 'marker')];
     let isolatedInk;
     for (const item of ordered) {
-      context.globalAlpha = item.opacity / 100;
       const cuts = masks.get(item);
-      if (!erasableInk(item) || (!item.erasures?.length && !cuts?.length)) {
-        paintStroke(item, context);
+      if (item.opacity === 100 && !item.erasures?.length && !cuts?.length) {
+        paintStroke(item, context, undefined, size, dark);
         continue;
       }
       if (!isolatedInk) {
@@ -2987,22 +3011,11 @@
         isolatedInk = layer.getContext('2d');
         isolatedInk.setTransform(context.getTransform());
       }
-      isolatedInk.clearRect(frame.left - margin, frame.top - margin, width, height);
-      paintStroke(item, isolatedInk, cuts);
-      context.save();
-      context.resetTransform();
-      context.globalCompositeOperation = 'source-over';
-      context.drawImage(isolatedInk.canvas, 0, 0);
-      context.restore();
+      paintStroke(item, isolatedInk, cuts, size, dark);
+      mergeWetInk(item, context, isolatedInk, size);
     }
-    const target = {
-      ...boardInsertionAnchor(), centered: false,
-      x: (frame.right + 315 < canvasSize.width ? frame.right + 22 : frame.left + 18) / canvasSize.width,
-      y: (frame.right + 315 < canvasSize.width ? frame.top : frame.bottom + 22) / canvasSize.height
-    };
-    setPanel(null);
-    putImageOnBoard(target, storeBoardRaster(raster), 290, 230);
-    boardStatus('Editable image created');
+    putImageOnBoard(target, storeBoardRaster(raster), imageBox.width, imageBox.height);
+    if (screen === 'canvas' && target.key === inkKey()) boardStatus('Editable image created');
   }
 
   const imageViews = new WeakMap();
@@ -3476,7 +3489,8 @@
     headerHeight: () => find('.lui-board-chrome').offsetHeight,
     pointer: () => activeStroke?.pointerId ?? selectionTransform?.pointerId ?? rulerDrag?.id,
     panOn: event => event.pointerType === 'touch' && (
-      (penOnlyActive() && tool !== 'lasso' && (event.target === world || event.target === inkCanvas || event.target.closest('.lui-stack-sheet'))) ||
+      (penOnlyActive() && (event.target === surface || event.target === pageStack.element || event.target === world ||
+        event.target === inkCanvas || event.target.closest('.lui-stack-sheet, .lui-selection-frame'))) ||
       (deck.continuous && (event.target === pageStack.element || event.target === surface))),
     navigated() {
       if (!deck.continuous || activeStroke || inlineTextEdit || selectionTransform || rulerDrag) return;
@@ -4179,6 +4193,7 @@
   }, true);
 
   surface.addEventListener('click', (event) => {
+    if (penOnlyActive() && event.pointerType === 'touch') return;
     if (event.target === surface && !activeStroke && !selectionTransform) clearBoardSelection();
   });
 
@@ -4191,6 +4206,7 @@
 
   surface.addEventListener('pointerdown', (event) => {
     if (canvasPage.navigating) return;
+    if (penOnlyActive() && event.pointerType === 'touch') return;
     if (event.target === world) {
       // The camera can expose fresh paper before the next raster frame.
       redrawInk();
@@ -4205,8 +4221,7 @@
     }
     if (!event.isPrimary && event.pointerType === 'touch') clearTimeout(activeStroke?.lassoTimer);
     if (activeStroke || canvasPage.drag || selectionTransform || rulerDrag || !event.isPrimary) return;
-    const penOnly = penOnlyActive() && tool !== 'lasso';
-    if (penOnly && event.pointerType !== 'pen' && (android || event.pointerType === 'touch')) return;
+    if (penOnlyActive() && android && event.pointerType !== 'pen' && tool !== 'lasso') return;
     if (event.button !== 0 && event.button !== 5) return;
     if (event.button === 0 && tool === 'lasso' && isInsideSelection(event)) return startSelectionMove(event);
     const inputTool = event.button === 5 ? 'erase' : tool === 'ruler' ? 'pen' : tool;
@@ -5702,7 +5717,7 @@
       open() { notebook.selected = number; openBoard(notebook); }
     };
     if (section && !/^Group \d+$/i.test(section)) {
-      record.legacyGroup = { id: notebook.id + '/' + index, name: section };
+      record.legacyGroup = { id: notebook.groups[index].legacyId || notebook.id + '/' + index, name: section };
     }
     return record;
   }
@@ -5710,6 +5725,44 @@
   function canvasCatalog() {
     return notebooks.flatMap(notebook => notebook.groups.flatMap((group, index) =>
       group.boards.map(number => canvasRecord(notebook, index, number))));
+  }
+
+  async function removeCanvas(id) {
+    const split = id.lastIndexOf('/');
+    const notebook = notebooks.find(book => book.id === id.slice(0, split));
+    const number = Number(id.slice(split + 1));
+    if (!notebook?.groups.some(group => group.boards.includes(number))) return;
+    const removed = new CanvasPages(notebook, number);
+    const pages = removed.pages;
+    const keys = pages.map(page => removed.key(page));
+    const savedInk = new Map(keys.filter(key => savedBoardInk.has(key)).map(key => [key, savedBoardInk.get(key)]));
+    const previous = notebooks;
+    const groups = notebook.groups.flatMap((group, index) => {
+      const boards = group.boards.filter(board => board !== number);
+      return boards.length ? [{ ...group, boards, legacyId: group.legacyId || notebook.id + '/' + index }] : [];
+    });
+    const details = { ...notebook.details };
+    delete details[number];
+    const next = groups.length ? { ...notebook, groups, details,
+      selected: notebook.selected === number ? groups[0].boards[0] : notebook.selected } : null;
+    notebooks = previous.flatMap(book => book === notebook ? (next ? [next] : []) : [book]);
+    for (const key of keys) savedBoardInk.delete(key);
+    for (const page of pages) deletedPages.add(page);
+    const saved = await saveNotebooks();
+    if (!saved.persisted) {
+      notebooks = previous;
+      for (const [key, strokes] of savedInk) savedBoardInk.set(key, strokes);
+      for (const page of pages) deletedPages.delete(page);
+      throw new Error('Couldn’t save the Canvas deletion. Check device storage and retry.');
+    }
+    for (const key of keys) for (const store of [boardInk, boardEdits, boardRedo, dirtyCanvases]) store.delete(key);
+    if (current === notebook) {
+      current = next || makeNotebook('draft-' + ++draftNumber, 'Untitled canvas');
+      deck = new CanvasPages(current, current.selected);
+      retainedInk = null;
+    }
+    await Promise.all(keys.flatMap(key => [window.lecturePreviews.forget('canvas-page/' + key),
+      window.lecturePreviews.forget('legacy-canvas/' + key)]));
   }
 
   window.lectureUI.chooseColor = (trigger, color, callback, title) => openColorPicker(trigger, color, null, callback, title);
@@ -5727,11 +5780,7 @@
         const view = details.previewSize || size;
         const resolution = paperResolution(details.page, view.width, view.height);
         const dark = details.paperColor ? isDarkColor(details.paperColor) : document.documentElement.dataset.scheme === 'dark';
-        const images = [details.background?.asset, ...entries.map(stroke => stroke.asset)].filter(Boolean);
-        await Promise.all([
-          ...images.map(key => boardImages.get(key)?.ready),
-          ...entries.filter(stroke => stroke.object === 'equation').map(stroke => equationImage(stroke.source, paletteColor(stroke.color, dark)).ready)
-        ]);
+        await waitForCanvasMedia(entries, dark, details.background?.asset);
         const blob = await canvasPreview(details, entries, resolution, undefined, true);
         return {blob, ...window.lectureOutput.paperPoints(resolution, details.page)};
       }
@@ -5739,7 +5788,7 @@
   }
   boardMenu.lastElementChild.before(...window.lectureOutput.buttons(canvasOutput, () => setPanel(null)));
   window.lectureCanvas = {
-    onScreen, catalog: canvasCatalog, leave: leaveCanvas,
+    onScreen, catalog: canvasCatalog, leave: leaveCanvas, remove: removeCanvas,
     async create(folderId = null) {
       const originScope = window.lectureCatalog.scope;
       const name = 'Untitled canvas';

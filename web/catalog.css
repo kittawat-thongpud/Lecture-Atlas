@@ -61,6 +61,10 @@
 #lecture-app-ui .lc-option:is(:hover,:focus-visible) { background: var(--brand-wash); color: var(--brand); }
 #lecture-app-ui .lc-option-icon { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; --art-size: 95%; }
 #lecture-app-ui .lc-options { max-height: min(60dvh, 480px); overflow-y: auto; overscroll-behavior: contain; }
+#lecture-app-ui .lc-item-menu { position: fixed; width: min(180px, 90vw); min-width: 0; z-index: 12; }
+#lecture-app-ui .lc-item-menu button { color: var(--danger); --art-size: 22px; }
+#lecture-app-ui .lc-delete-dialog h2 { overflow-wrap: anywhere; }
+#lecture-app-ui .lc-delete-dialog [value="delete"] { background: var(--danger); color: light-dark(white, #291016); }
 #lecture-app-ui .lc-option-group { padding-block: 5px; }
 #lecture-app-ui .lc-option-group + .lc-option-group { border-top: 1px solid var(--line); }
 #lecture-app-ui .lc-option-heading { display: block; padding: 4px 11px 2px; font-size: .78rem; font-weight: 600; color: var(--muted); }

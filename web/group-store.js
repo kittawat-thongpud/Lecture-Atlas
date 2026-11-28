@@ -3,6 +3,8 @@
 (() => {
   let opening;
   const importedPages = new Set();
+  // Reserve this membership until the document's own store confirms deletion.
+  const deleting = '!delete-pending';
 
   function database() {
     opening ||= new Promise((resolve, reject) => {
@@ -72,7 +74,8 @@
       return {
         groups: groups.map(({ id, name, scope, parentId = null, createdAt, cover, background }) =>
           ({ id, name, scope, parentId, createdAt, cover, background })),
-        assignments: new Map(keys.map((key, index) => [key, values[index]]))
+        assignments: new Map(keys.flatMap((key, index) => values[index] === deleting ? [] : [[key, values[index]]])),
+        deleting: keys.filter((key, index) => values[index] === deleting)
       };
     });
   }
@@ -127,10 +130,36 @@
   async function assign(kind, id, groupId) {
     if (!kind || !id) throw new Error('Choose a document.');
     return transact(['groups', 'assignments'], 'readwrite', async tx => {
+      const assignments = tx.objectStore('assignments');
+      if (await resultOf(assignments.get(kind + '/' + id)) === deleting) throw new Error('This document is being deleted.');
       if (groupId !== null && (!groupId || !await resultOf(tx.objectStore('groups').getKey(groupId)))) {
         throw new Error('This folder is unavailable.');
       }
-      await resultOf(tx.objectStore('assignments').put(groupId, kind + '/' + id));
+      await resultOf(assignments.put(groupId, kind + '/' + id));
+    });
+  }
+
+  async function markDeleted(kind, id) {
+    return transact(['groups', 'assignments', 'legacyGroups'], 'readwrite', async tx => {
+      const assignments = tx.objectStore('assignments');
+      if (kind !== 'folder') return resultOf(assignments.put(deleting, kind + '/' + id));
+      const groups = tx.objectStore('groups');
+      const children = new Map();
+      for (const folder of await resultOf(groups.getAll())) {
+        if (!children.has(folder.parentId)) children.set(folder.parentId, []);
+        children.get(folder.parentId).push(folder.id);
+      }
+      const subtree = new Set([id]);
+      for (const folder of subtree) for (const child of children.get(folder) || []) subtree.add(child);
+      // Plan membership changes and remove folder metadata together, even across app restarts.
+      const aliases = tx.objectStore('legacyGroups');
+      const [keys, parents, oldIds, targets] = await Promise.all([
+        resultOf(assignments.getAllKeys()), resultOf(assignments.getAll()),
+        resultOf(aliases.getAllKeys()), resultOf(aliases.getAll())
+      ]);
+      for (const [i, key] of keys.entries()) if (subtree.has(parents[i])) assignments.put(deleting, key);
+      for (const [i, oldId] of oldIds.entries()) if (subtree.has(targets[i])) aliases.delete(oldId);
+      for (const folder of subtree) groups.delete(folder);
     });
   }
 
@@ -177,5 +206,5 @@
     for (const key of candidates.keys()) importedPages.add(key);
   }
 
-  window.lectureGroups = { read, create, update, assign, unassign, ensureCanvasGroups };
+  window.lectureGroups = { read, create, update, assign, unassign, ensureCanvasGroups, markDeleted };
 })();

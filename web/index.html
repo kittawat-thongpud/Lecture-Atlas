@@ -60,6 +60,9 @@
     <label class="lc-search"><span class="lc-search-icon" aria-hidden="true"></span><input type="search" aria-label="Search Library" autocomplete="off" placeholder="Search by name or tag"></label>
     <p class="lc-status" role="status"></p>
     <div class="lc-results"></div>
+    <div class="lc-options lc-item-menu" role="menu" aria-label="Item actions" hidden>
+      <button type="button" class="lc-option" role="menuitem" data-delete-item><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Delete</button>
+    </div>
     <a class="lui-quiet lui-archive" href="https://lecture.invalid/archive" hidden>Previous workspace library</a>
     </div>
   </main>
@@ -123,6 +126,18 @@
       <input id="lc-folder-name" maxlength="100" required autocomplete="off">
       <p class="lui-error" role="alert"></p>
       <div class="lui-dialog-actions"><button type="button" class="lui-quiet">Cancel</button><button type="submit" class="lui-primary">Create</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="lui-dialog lc-delete-dialog" aria-labelledby="lc-delete-title">
+    <form method="dialog" class="lui-notebook-form">
+      <h2 id="lc-delete-title"></h2>
+      <p class="lc-delete-message"></p>
+      <p class="lui-error" role="alert" hidden></p>
+      <div class="lui-dialog-actions">
+        <button type="submit" class="lui-quiet" value="cancel" autofocus>Cancel</button>
+        <button type="submit" class="lui-primary" value="delete">Delete</button>
+      </div>
     </form>
   </dialog>
 
