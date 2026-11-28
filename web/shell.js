@@ -163,7 +163,7 @@
     return false;
   };
   document.addEventListener('keydown', event => {
-    if (event.altKey && event.key === 'ArrowLeft' && window.lectureNavigateBack()) event.preventDefault();
+    if (!window.lectureShortcuts.typing(event) && window.lectureShortcuts.matches('workspace.back', event) && window.lectureNavigateBack()) event.preventDefault();
   });
   root.querySelector('.lui-archive').hidden = new URLSearchParams(location.search).get('archive') !== '1';
 

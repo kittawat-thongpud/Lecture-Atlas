@@ -68,13 +68,17 @@
     <div class="settings-layout">
       <aside class="settings-sidebar" aria-label="Settings sidebar">
         <h2 id="settings-title">Settings</h2>
-        <span id="settings-category" class="settings-section" title="Appearance"><span data-art="palette" aria-hidden="true"></span><span>Appearance</span></span>
+        <nav class="settings-categories" aria-label="Settings categories">
+          <button type="button" class="settings-section" data-settings-section="appearance" aria-controls="appearance-options" aria-pressed="true" aria-label="Appearance" title="Appearance"><span data-art="palette" aria-hidden="true"></span><span>Appearance</span></button>
+          <button type="button" class="settings-section" data-settings-section="shortcuts" aria-controls="shortcut-options" aria-pressed="false" aria-label="Shortcuts" title="Shortcuts"><span data-art="settings" aria-hidden="true"></span><span>Shortcuts</span></button>
+        </nav>
       </aside>
       <section class="settings-content" aria-labelledby="appearance-title">
         <header>
           <h2 id="appearance-title">Appearance</h2>
           <form method="dialog"><button class="lui-icon-button" aria-label="Close settings" title="Close settings"><span class="settings-close" aria-hidden="true"></span></button></form>
         </header>
+        <div id="appearance-options">
         <fieldset>
           <legend>Color mode</legend>
           <div class="settings-modes">
@@ -91,6 +95,19 @@
             </button>
           </div>
         </fieldset>
+        </div>
+        <div id="shortcut-options" hidden>
+          <div class="shortcut-filters">
+            <div class="shortcut-devices" role="group" aria-label="Input device">
+              <button type="button" data-shortcut-device="pen" aria-pressed="true">Pen</button>
+              <button type="button" data-shortcut-device="keyboard" aria-pressed="false">Keyboard</button>
+            </div>
+            <select aria-label="Shortcut context" id="shortcut-context"></select>
+          </div>
+          <div id="shortcut-bindings"></div>
+          <p id="shortcut-status" role="status" aria-live="polite"></p>
+          <button type="button" class="lui-quiet" id="shortcut-restore">Restore defaults</button>
+        </div>
       </section>
     </div>
   </dialog>
@@ -250,7 +267,7 @@
         <button type="button" data-action="context-resize" aria-expanded="false"><span class="lui-action-art" data-art="resize" aria-hidden="true"></span>Resize<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
         <button type="button" data-action="context-rotate" aria-expanded="false"><span class="lui-action-art" data-art="rotate" aria-hidden="true"></span>Rotate<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
         <button type="button" data-action="context-properties" hidden><span data-art="settings" aria-hidden="true"></span>Properties</button>
-        <button type="button" data-action="context-delete" aria-keyshortcuts="Delete" hidden><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Delete<kbd aria-hidden="true">Del</kbd></button>
+        <button type="button" data-action="context-delete" data-shortcut-hint="canvas.delete" hidden><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Delete<kbd aria-hidden="true"></kbd></button>
         <hr>
         <button type="button" data-action="context-recognize"><span class="lui-action-art" data-art="scan" aria-hidden="true"></span>Pattern recognition</button>
         <button type="button" data-action="context-equation"><span class="lui-action-art" data-art="equation" aria-hidden="true"></span>Convert to Equation</button>
@@ -506,6 +523,7 @@
 
   <span class="lui-sr" aria-live="polite"></span>
 </div>
+<script src="shortcuts.js"></script>
 <script src="panels.js"></script>
 <script src="stylus.js"></script>
 <script src="shell.js"></script>

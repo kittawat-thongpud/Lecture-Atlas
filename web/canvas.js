@@ -5001,7 +5001,13 @@
 
   window.lectureStylus.bind(drawingPage, 'canvas', action => {
     if (action === 'hoverChanged') return renderInkCursor();
-    if (activeStroke || inlineTextEdit || selectionTransform || rulerDrag || canvasPage.navigating) return;
+    if (activeStroke || inlineTextEdit || selectionTransform || rulerDrag || canvasPage.navigating) return false;
+    if (action === 'delete') {
+      if (!selectedStrokes.length) return false;
+      return deleteCanvasItems(selectedStrokes);
+    }
+    if (action === 'undo') return undoCurrentBoard();
+    if (action === 'redo') return redoCurrentBoard();
     if (action === 'toggleEraser') return chooseTool(tool === 'erase' ? lastBrush : 'erase');
     if (action === 'previousBrush') return chooseTool(tool === lastBrush ? previousBrush : lastBrush);
     if (action === 'nextBrush') {
@@ -5275,14 +5281,6 @@
     if (event.key === 'Enter' && !event.isComposing && event.target.closest?.('.lui-property-value input') && root.contains(event.target)) {
       event.target.blur();
       event.preventDefault();
-      return;
-    }
-    if (event.key === 'Delete' && screen === 'canvas' && window.lecturePanels.allows(drawingPage) && selectedStrokes.length && !inlineTextEdit
-      && !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-      && (root.contains(event.target) || event.target === document.body)
-      && !event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog[open]')) {
-      event.preventDefault();
-      deleteCanvasItems(selectedStrokes);
       return;
     }
     if (event.key !== 'Escape' || event.target.closest?.('dialog[open]')) return;

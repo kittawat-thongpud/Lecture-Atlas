@@ -174,11 +174,12 @@
       }, { passive: false });
       this.listen(wheelTarget, 'gestureend', () => { this.pinch = null; });
       this.listen(document, 'keydown', e => {
-        if (e.code !== 'Space' || !this.active || e.target.closest?.(controls + ', button:not(.lb-node)')) return;
+        if (!this.active || !window.lectureShortcuts.matches('workspace.pan', e) || e.target.closest?.(controls + ', button:not(.lb-node)')) return;
         e.preventDefault();
         this.space = true;
+        this.panKey = e.code || e.key;
       });
-      this.listen(document, 'keyup', e => { if (e.code === 'Space') this.space = false; });
+      this.listen(document, 'keyup', e => { if ((e.code || e.key) === this.panKey) this.space = false; });
       this.listen(window, 'blur', () => this.resetInput());
     }
     configurePaper(options) {

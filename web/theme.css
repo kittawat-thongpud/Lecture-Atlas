@@ -202,9 +202,20 @@ html::-webkit-scrollbar, #lecture-app-ui::-webkit-scrollbar, #lecture-app-ui *::
 #lecture-app-ui .settings-sidebar { padding: 26px 15px; background: var(--chrome); border-inline-end: 1px solid var(--line); }
 #lecture-app-ui .settings-sidebar h2 { padding-inline: 10px; font-size: 1.25rem; letter-spacing: -.03em; }
 #lecture-app-ui .settings-section {
-  margin-top: 24px; display: flex; gap: 9px; align-items: center; padding: 10px;
+  width: 100%; display: flex; gap: 9px; align-items: center; padding: 10px; border: 0;
   color: var(--brand); background: var(--brand-wash); font-weight: 650; border-radius: 9px;
 }
+#lecture-app-ui .settings-categories { display: grid; gap: 4px; margin-top: 24px; }
+#lecture-app-ui .settings-section[aria-pressed="false"] { color: var(--muted); background: transparent; }
+#lecture-app-ui .shortcut-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+#lecture-app-ui .shortcut-devices { display: flex; padding: 3px; border: 1px solid var(--line); border-radius: 10px; }
+#lecture-app-ui .shortcut-devices button { background: transparent; color: var(--muted); border: 0; padding: 8px 12px; border-radius: 7px; }
+#lecture-app-ui .shortcut-devices [aria-pressed="true"] { color: var(--brand); background: var(--brand-wash); }
+#lecture-app-ui .shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+#lecture-app-ui .shortcut-row select { grid-column: 2 / 4; }
+#lecture-app-ui #shortcut-options :is(select, .shortcut-record, .shortcut-clear) { min-height: 40px; min-width: 0; padding: 6px 9px; color: var(--ink); background: var(--chrome); border: 1px solid var(--line); border-radius: 8px; }
+#lecture-app-ui #shortcut-options .shortcut-record[aria-pressed="true"] { border-color: var(--brand); color: var(--brand); }
+#lecture-app-ui #shortcut-status { margin: 8px 0; color: var(--muted); font-size: .9rem; }
 #lecture-app-ui .settings-content { min-width: 0; padding: 21px clamp(20px, 3.5vw, 32px) 32px; }
 #lecture-app-ui .settings-content header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 22px; }
 #lecture-app-ui .settings-content header h2 { font-size: clamp(24px, 3vw, 30px); letter-spacing: -.04em; }
@@ -256,7 +267,7 @@ html::-webkit-scrollbar, #lecture-app-ui::-webkit-scrollbar, #lecture-app-ui *::
   #lecture-app-ui .settings-sidebar { overflow: clip; white-space: nowrap; }
   #lecture-app-ui .sidebar-collapsed .settings-sidebar { padding-inline: 7px; }
   #lecture-app-ui .sidebar-collapsed .settings-sidebar h2 { position: absolute; clip-path: inset(50%); }
-  #lecture-app-ui .sidebar-collapsed .settings-section { justify-content: center; margin-top: 41px; }
+  #lecture-app-ui .sidebar-collapsed .settings-section { justify-content: center; }
   #lecture-app-ui .sidebar-collapsed .settings-section > span:last-child { display: none; }
 }
 @media (max-width: 350px) {
@@ -267,7 +278,8 @@ html::-webkit-scrollbar, #lecture-app-ui::-webkit-scrollbar, #lecture-app-ui *::
   #lecture-app-ui .settings-layout { grid-template-columns: 1fr; }
   #lecture-app-ui .settings-sidebar { padding: 16px 18px 0; background: transparent; border: 0; }
   #lecture-app-ui .settings-sidebar h2 { padding: 0; font-size: .85rem; color: var(--muted); }
-  #lecture-app-ui .settings-section { display: none; }
+  #lecture-app-ui .settings-categories { display: flex; margin: 7px 0 12px; }
+  #lecture-app-ui .settings-section { width: auto; }
   #lecture-app-ui .settings-content { padding: 0 18px 22px; }
   #lecture-app-ui .settings-content header { margin-bottom: 16px; }
 }

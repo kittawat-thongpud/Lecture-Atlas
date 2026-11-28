@@ -515,15 +515,13 @@
   const resetDrag = window.lectureFolderUI.drag(page, fileItem);
   let cutItem = null;
   document.addEventListener('keydown', async event => {
-    if (page.hidden || !window.lecturePanels.allows(page) || event.target.closest('input, textarea, [contenteditable="true"]')
-        || !(event.ctrlKey || event.metaKey) || event.altKey) return;
-    const key = event.key.toLowerCase();
+    if (page.hidden || !window.lecturePanels.allows(page) || window.lectureShortcuts.typing(event)) return;
     const tile = event.target.closest('.lc-album, .lc-doc-open')?.parentElement;
-    if (key === 'x' && tile) {
+    if (window.lectureShortcuts.matches('library.cut', event) && tile) {
       event.preventDefault();
       cutItem = { kind: tile.dataset.itemKind, id: tile.dataset.itemId };
       status.textContent = 'Open a destination folder and paste.';
-    } else if (key === 'v' && cutItem) {
+    } else if (window.lectureShortcuts.matches('library.paste', event) && cutItem) {
       event.preventDefault();
       if (await fileItem(cutItem, folderId)) cutItem = null;
     }

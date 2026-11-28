@@ -34,8 +34,8 @@ private class XiaomiPenEngine(private val context: Context, private val emit: (S
                         MiuiTouchFilmUtils.SWITCH_TO_PREVIOUS_BRUSH -> "previousBrush"
                         MiuiTouchFilmUtils.SHOW_COLOR_WHEEL -> "palette"
                         MiuiTouchFilmUtils.SHOW_BRUSH_SETTINGS -> "settings"
-                        MiuiTouchFilmUtils.STYLUS_SLIDE_UP -> "slideUp"
-                        MiuiTouchFilmUtils.STYLUS_SLIDE_DOWN -> "slideDown"
+                        MiuiTouchFilmUtils.STYLUS_SLIDE_UP -> "gesture:slideUp"
+                        MiuiTouchFilmUtils.STYLUS_SLIDE_DOWN -> "gesture:slideDown"
                         else -> return
                     }
                     deliver(action)

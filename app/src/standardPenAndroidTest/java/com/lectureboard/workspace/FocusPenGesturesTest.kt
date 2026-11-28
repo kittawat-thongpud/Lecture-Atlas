@@ -70,7 +70,7 @@ class FocusPenGesturesTest {
         assertTrue(key(KeyEvent.KEYCODE_BUTTON_10))
         assertFalse(key(KeyEvent.KEYCODE_BUTTON_8))
         assertFalse(key(KeyEvent.KEYCODE_BUTTON_9, InputDevice.SOURCE_GAMEPAD))
-        assertEquals(listOf("toggleEraser", "slideUp", "slideDown"), actions)
+        assertEquals(listOf("gesture:squeeze", "gesture:slideUp", "gesture:slideDown"), actions)
         pen.stop()
         connection.onServiceConnected(component, service(true))
         assertFalse(key(KeyEvent.KEYCODE_BUTTON_10))
@@ -83,7 +83,7 @@ class FocusPenGesturesTest {
         assertFalse(key(KeyEvent.KEYCODE_BUTTON_7))
         assertFalse(key(KeyEvent.KEYCODE_F19))
         assertTrue(key(KeyEvent.KEYCODE_F19, InputDevice.SOURCE_STYLUS))
-        assertEquals(listOf("toggleEraser"), actions)
+        assertEquals(listOf("gesture:squeeze"), actions)
         pen.stop()
         assertEquals(listOf("register", "enable", "unregister"), calls)
     }

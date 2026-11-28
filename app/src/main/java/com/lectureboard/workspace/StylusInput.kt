@@ -34,7 +34,7 @@ internal class StylusInput(context: Context) {
     private var primaryTime = 0L
     private val singlePress = Runnable {
         pendingDevice = null
-        if (enabled && editor == "canvas") send("nextBrush")
+        if (enabled && editor == "canvas") send("gesture:primary")
     }
     private val engine = createPenEngine(context.applicationContext) { message ->
         if (enabled) send(message)
@@ -89,8 +89,8 @@ internal class StylusInput(context: Context) {
         if (engine?.key(event) == true) return true
         if (editor != "canvas") return false
         val action = when (event.keyCode) {
-            KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> "nextBrush"
-            KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> "nextColor"
+            KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> "gesture:primary"
+            KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> "gesture:secondary"
             else -> return false
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -108,15 +108,15 @@ internal class StylusInput(context: Context) {
             MotionEvent.ACTION_SCROLL -> {
                 val delta = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                 if (delta == 0f) false else {
-                    send(if (delta > 0) "slideUp" else "slideDown")
+                    send(if (delta > 0) "gesture:slideUp" else "gesture:slideDown")
                     true
                 }
             }
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 if (editor != "canvas") return false
                 val action = when (event.actionButton) {
-                    MotionEvent.BUTTON_STYLUS_PRIMARY -> "nextBrush"
-                    MotionEvent.BUTTON_STYLUS_SECONDARY -> "nextColor"
+                    MotionEvent.BUTTON_STYLUS_PRIMARY -> "gesture:primary"
+                    MotionEvent.BUTTON_STYLUS_SECONDARY -> "gesture:secondary"
                     else -> return false
                 }
                 if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) button(action, event.deviceId, event.eventTime, false)
@@ -137,11 +137,11 @@ internal class StylusInput(context: Context) {
         lastDevice = device
         lastWasKey = key
         lastTime = time
-        if (action == "nextBrush") {
+        if (action == "gesture:primary") {
             val interval = ViewConfiguration.getDoubleTapTimeout().toLong()
             if (pendingDevice == device && time - primaryTime in 0L..interval) {
                 cancelSingle()
-                send("toggleEraser")
+                send("gesture:primaryDouble")
                 return
             }
             flushSingle()

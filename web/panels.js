@@ -112,7 +112,7 @@
   window.addEventListener('keydown', event => {
     const layer = current();
     if (!layer || event.isComposing) return;
-    if (event.key === 'Escape' || (event.altKey && event.key === 'ArrowLeft')) {
+    if (event.key === 'Escape' || (!window.lectureShortcuts.typing(event) && window.lectureShortcuts.matches('workspace.back', event))) {
       block(event);
       closeTop(event.key === 'Escape' ? 'escape' : 'back');
     } else if (!layer.native && event.key === 'Tab') {

@@ -32,8 +32,20 @@
       rotation = null;
       preview = true;
       refreshHover();
-    } else activeEditor()?.handle(message);
+    } else {
+      const editor = activeEditor();
+      if (!editor || window.lectureShortcuts.typing({ target: document.activeElement })) return;
+      const action = message.startsWith('gesture:') ? window.lectureShortcuts.penFor(editor.kind, message.slice('gesture:'.length)) : message;
+      if (action) editor.handle(action);
+    }
   }
+  document.addEventListener('keydown', event => {
+    const editor = activeEditor();
+    if (!editor || event.isComposing) return;
+    const action = window.lectureShortcuts.editorKey(editor.kind, event);
+    if (action && event.repeat && !['slideUp', 'slideDown'].includes(action)) { event.preventDefault(); return; }
+    if (action && editor.handle(action) !== false) event.preventDefault();
+  });
   window.addEventListener('message', event => {
     // The Android host transfers a private port directly to the top-level local page.
     if (event.source != null || event.data !== 'lecture-stylus' || event.ports.length !== 1) return;

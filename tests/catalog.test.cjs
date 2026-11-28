@@ -210,7 +210,7 @@ test('only the top panel receives input and an outside click dismisses just that
   await page.mouse.move(newPos.x, newPos.y); await page.mouse.wheel(0, 400);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await page.evaluate(() => scrollY), 0);
-  const parentPos = await point(settings.locator('.settings-section'));
+  const parentPos = await point(settings.getByRole('button', { name: 'Appearance', exact: true }));
   await settings.getByRole('button', {name:'Custom'}).click();
   await color.getByLabel('Hex color').fill('#FF0000');
   await page.mouse.click(parentPos.x, parentPos.y);
@@ -972,6 +972,85 @@ test('existing documents and notebook sections appear in the shared catalog afte
   await card(page, 'Switching model').waitFor();
   assert.equal(await card(page, 'Examples').count(), 0);
   assert.deepEqual(await page.evaluate(() => lectureCanvas.catalog().map(doc => doc.id)), ['old-book/1','old-book/2']);
+});
+
+test('pen and keyboard bindings persist, detect conflicts, and act in the selected editor', async t => {
+  const page = await workspace(t, { width: 390, height: 800 });
+  const click = name => button(page, name).click();
+  const settings = page.locator('#app-settings');
+  const context = settings.getByLabel('Shortcut context');
+  async function openShortcuts() {
+    await click('App settings');
+    await settings.getByRole('button', { name: 'Shortcuts', exact: true }).click();
+  }
+  await openShortcuts();
+  assert.equal(await settings.getByLabel('Squeeze barrel').inputValue(), 'toggleEraser');
+  await settings.getByLabel('Squeeze barrel').selectOption('nextColor');
+  await context.selectOption('pdf');
+  assert.equal(await settings.getByLabel('Slide down').inputValue(), 'slideDown');
+  await settings.getByLabel('Slide down').selectOption('slideUp');
+  await context.selectOption('canvas');
+  await click('Keyboard');
+  const eraser = button(page, 'Set shortcut for Toggle eraser');
+  await eraser.click();
+  await page.keyboard.press('Delete');
+  assert.match(await settings.getByRole('status').textContent(), /assigned to Delete selection/);
+  await page.keyboard.press('Escape');
+  assert(await settings.isVisible());
+  await eraser.click();
+  await page.keyboard.press('e');
+  assert.equal(await eraser.innerText(), 'E');
+  await page.reload();
+  await openShortcuts();
+  assert.equal(await settings.getByLabel('Squeeze barrel').inputValue(), 'nextColor');
+  await click('Keyboard');
+  assert.equal(await eraser.innerText(), 'E');
+  assert(await settings.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await click('Close settings');
+  await page.getByRole('searchbox').press('e');
+  assert.equal(await page.getByRole('searchbox').inputValue(), 'e');
+  await page.getByRole('searchbox').fill('');
+  await click('New'); await click('New Canvas');
+  await page.keyboard.press('e');
+  await page.locator('[data-tool="erase"][aria-pressed="true"]').waitFor();
+  await page.keyboard.press('e');
+  const pen = page.locator('[data-tool="pen"][aria-pressed="true"]');
+  await pen.waitFor();
+  await page.evaluate(() => {
+    const channel = new MessageChannel();
+    window.testPen = channel.port1;
+    window.dispatchEvent(new MessageEvent('message', { data: 'lecture-stylus', ports: [channel.port2] }));
+  });
+  await page.evaluate(() => window.testPen.postMessage('gesture:squeeze'));
+  await page.locator('[data-ink-slot="1"][aria-pressed="true"]').waitFor();
+  await pen.waitFor();
+  await page.evaluate(() => window.testPen.postMessage('gesture:primaryDouble'));
+  await page.locator('[data-tool="erase"][aria-pressed="true"]').waitFor();
+  await page.locator('[data-action="leave-board"]').click();
+  await click('Upload');
+  const file = page.waitForEvent('filechooser'); await click('PDF document');
+  await (await file).setFiles(path.join(__dirname, 'fixtures', 'two-pages.pdf'));
+  await page.getByText('Page 1 of 2', {exact:true}).waitFor();
+  await page.evaluate(() => window.testPen.postMessage('gesture:slideDown'));
+  await click('Next');
+  await page.getByText('Page 2 of 2', {exact:true}).waitFor();
+  await page.evaluate(() => window.testPen.postMessage('gesture:slideDown'));
+  await page.getByText('Page 1 of 2', {exact:true}).waitFor();
+  await click('Back'); await openShortcuts();
+  await click('Keyboard');
+  await click('Clear shortcut for Toggle eraser');
+  assert.equal(await eraser.innerText(), 'Set shortcut');
+  const remove = button(page, 'Set shortcut for Delete selection');
+  await remove.click();
+  await page.keyboard.press('Control+Backspace');
+  const hint = page.locator('[data-action=context-delete]');
+  assert.equal(await hint.locator('kbd').textContent(), 'Ctrl + Backspace');
+  await click('Restore defaults');
+  assert.equal(await hint.getAttribute('aria-keyshortcuts'), 'Delete');
+  await click('Pen'); await click('Restore defaults');
+  assert.equal(await settings.getByLabel('Squeeze barrel').inputValue(), 'toggleEraser');
+  await context.selectOption('pdf');
+  assert.equal(await settings.getByLabel('Slide down').inputValue(), 'slideUp');
 });
 
 test('Stylus shortcuts follow the active editor, modal and PDF page boundaries', async t => {

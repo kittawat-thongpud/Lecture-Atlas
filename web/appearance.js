@@ -97,7 +97,10 @@
     const trigger = document.getElementById('open-app-settings');
     trigger.addEventListener('click', () => {
       window.lecturePanels.showDialog(dialog);
-      dialog.querySelector('[name="color-mode"]:checked').focus({ preventScroll: true });
+      const focus = document.getElementById('appearance-options').hidden
+        ? dialog.querySelector('[data-settings-section="shortcuts"]')
+        : dialog.querySelector('[name="color-mode"]:checked');
+      focus.focus({ preventScroll: true });
     });
     trigger.disabled = false;
   });

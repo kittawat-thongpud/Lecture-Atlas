@@ -46,11 +46,11 @@ internal class FocusPenGestures(
             // Some firmware sends a regular F19 squeeze even without a gesture session.
             event.keyCode == KeyEvent.KEYCODE_F19 && (event.isFromSource(InputDevice.SOURCE_STYLUS)
                 || device?.supportsSource(InputDevice.SOURCE_STYLUS) == true
-                || device?.name?.contains("stylus", ignoreCase = true) == true) -> "toggleEraser"
+                || device?.name?.contains("stylus", ignoreCase = true) == true) -> "gesture:squeeze"
             session?.ready != true -> return false
-            event.keyCode == KeyEvent.KEYCODE_BUTTON_7 -> "toggleEraser"
-            event.keyCode == KeyEvent.KEYCODE_BUTTON_9 -> "slideUp"
-            event.keyCode == KeyEvent.KEYCODE_BUTTON_10 -> "slideDown"
+            event.keyCode == KeyEvent.KEYCODE_BUTTON_7 -> "gesture:squeeze"
+            event.keyCode == KeyEvent.KEYCODE_BUTTON_9 -> "gesture:slideUp"
+            event.keyCode == KeyEvent.KEYCODE_BUTTON_10 -> "gesture:slideDown"
             else -> return false
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) emit(action)

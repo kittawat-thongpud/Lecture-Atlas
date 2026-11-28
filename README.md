@@ -69,6 +69,8 @@ PDF.js, its fonts, CMaps and worker are bundled under `web/pdfjs/`. The original
 
 ## Stylus input on Android
 
+Open **App settings → Shortcuts** in the Library to change the pen or keyboard controls on this device. Choose Canvas or PDF to assign a pen gesture, or choose Keyboard and press a key combination for the listed action. Workspace includes navigation and hold-to-pan, and Library includes cut and paste. Restore defaults resets the selected device and context.
+
 Canvas reads pen pressure for the brush and fountain pen, pencil tilt for shading, and the tip position for hover. Fountain pen and highlighter store barrel rotation with the ink when the device reports it. Their saved strokes and previews use the same nib orientation.
 
 In the standard Android build, one press of a reported primary stylus button cycles writing tools, two presses toggle the eraser, and the secondary button cycles ink colors. Stylus-only vertical scroll increases or decreases the Canvas tool width. In the PDF reader, scroll up goes to the previous page and scroll down to the next. Availability depends on the input events delivered by the device. Menus, text editing and background documents keep their normal input behavior.
