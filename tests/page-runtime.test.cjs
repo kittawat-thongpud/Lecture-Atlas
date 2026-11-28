@@ -1,0 +1,766 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const { createPreviewServer } = require('../preview.cjs');
+
+async function workspace(t) {
+  const server = createPreviewServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const browser = await chromium.launch({ channel: process.env.LECTURE_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport:{width:1024,height:760}, hasTouch:true });
+  page.setDefaultTimeout(6000);
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  return page;
+}
+const button = (page, name) => page.getByRole('button', {name, exact:true});
+async function create(page, name) {
+  await button(page, 'New').click();
+  await button(page, name).click();
+}
+
+async function setPaperSize(page, kind, width, height) {
+  if (kind === 'Canvas') await button(page, 'Canvas menu').click();
+  else await page.getByLabel('Document menu').click();
+  await button(page, 'Configuration').click();
+  const dialog = page.getByRole('dialog', {name: kind + ' configuration'});
+  await dialog.getByLabel('Paper profile').selectOption('custom');
+  await dialog.getByLabel('Lock aspect ratio').uncheck();
+  await dialog.getByLabel('Width (px)').fill(String(width));
+  await dialog.getByLabel('Height (px)').fill(String(height));
+  await dialog.getByRole('button', {name: 'Apply'}).click();
+}
+
+for (const kind of ['Canvas', 'Board']) test(kind + ' uses native paper pixels at 100%, fits and reaches the far edge', async t => {
+  const page = await workspace(t);
+  await create(page, 'New ' + kind);
+  const active = page.getByRole('main');
+  const sheet = active.locator(kind === 'Board' ? '.lb-world > .lb-paper' : '.lui-board-world');
+  const surface = active.locator(kind === 'Board' ? '.lb-viewport' : '.lui-surface');
+  for (const width of [2000, 4000]) {
+    await setPaperSize(page, kind, width, width / 2);
+    const bounds = await sheet.boundingBox();
+    assert.equal(bounds.width, width);
+    assert.equal(bounds.height, width / 2);
+    assert.equal(await active.getByRole('button', {name:'Reset zoom'}).textContent(), '100%');
+  }
+  await button(page, 'Zoom in').click();
+  assert.equal(await active.getByRole('button', {name:'Reset zoom'}).textContent(), '105%');
+  await button(page, 'Zoom out').click();
+  await button(page, 'Zoom out').click();
+  assert.equal(await active.getByRole('button', {name:'Reset zoom'}).textContent(), '95%');
+  await button(page, 'Zoom in').click();
+  assert.equal((await sheet.boundingBox()).width, 4000);
+  await button(page, 'Fit page').click();
+  const fitted = await sheet.boundingBox(), view = await surface.boundingBox();
+  assert(fitted.width <= view.width && fitted.height <= view.height);
+  assert(fitted.x >= view.x && fitted.y >= view.y && fitted.x+fitted.width <= view.x+view.width+1 && fitted.y+fitted.height <= view.y+view.height+1);
+  await active.getByRole('button', {name:'Reset zoom'}).click();
+  await page.mouse.move(view.x + view.width/2, view.y + view.height*.65);
+  await page.mouse.wheel(5000,3000);
+  await page.waitForFunction(selector => document.querySelector(selector).getBoundingClientRect().right <= innerWidth,
+    kind === 'Board' ? '.lb-world > .lb-paper' : '.lui-board-world');
+  if (kind === 'Canvas') {
+    await button(page, 'Pages, page 1 of 1').click();
+    await button(page, 'Continuous').click();
+    assert.equal((await sheet.boundingBox()).width, 4000);
+    await button(page, 'Fit page').click();
+    assert((await sheet.boundingBox()).width <= view.width);
+  }
+});
+
+test('large Canvas redraws visible ink at zoom density and retains fine coordinates after save', async t => {
+  const page = await workspace(t);
+  await create(page, 'New Canvas');
+  await setPaperSize(page, 'Canvas', 8192, 4096);
+  const active = page.getByRole('main'), sheet = active.locator('.lui-board-world'), ink = active.locator('.lui-ink');
+  const x = 460, y = 410;
+  const draw = async (x, y, dx, dy) => {
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:4}); await page.mouse.up();
+  };
+  await draw(x,y,24,9);
+  const first = await sheet.boundingBox();
+  await setPaperSize(page, 'Canvas', 16384, 8192);
+  const next = await sheet.boundingBox();
+  const alphaAt = () => ink.evaluate((canvas, [x,y]) => {
+    const rect = canvas.getBoundingClientRect();
+    return canvas.getContext('2d').getImageData(Math.floor((x-rect.left)*canvas.width/rect.width),
+      Math.floor((y-rect.top)*canvas.height/rect.height),1,1).data[3];
+  }, [x + next.x - first.x + 12, y + next.y - first.y + 4]);
+  assert(await alphaAt() > 0, 'resizing the paper displaced existing ink');
+  await page.mouse.move(x,y); await page.keyboard.down('Control');
+  for (let i=0;i<3;i++) await page.mouse.wheel(0,-180);
+  await page.keyboard.up('Control');
+  await page.waitForFunction(() => document.querySelector('.lui-board-page .lui-zoom-value').textContent === '1600%');
+  await page.waitForFunction(() => {
+    const ink = document.querySelector('.lui-ink'), rect = ink.getBoundingClientRect();
+    return Math.abs(ink.width/rect.width-devicePixelRatio) < .01 && ink.width < 2*innerWidth;
+  });
+  await draw(x+53,y+27,8,4);
+  await active.getByRole('button', {name:'Reset zoom'}).click();
+  await page.locator('[data-action="leave-board"]').click();
+  await page.reload();
+  await page.getByRole('button',{name:/^Untitled canvas /}).click();
+  assert.equal((await sheet.boundingBox()).width,16384);
+  const [a,b] = await page.evaluate(async () => {
+    const strokes = (await window.lectureCanvasStorage.read()).ink[0][1];
+    return [strokes[1].points[0],strokes[1].points.at(-3)];
+  });
+  assert(b > a && b-a < 1,'subpixel stroke collapsed on reload');
+  assert(await alphaAt() > 0);
+});
+
+test('pages belong to one Canvas, insert after the current page and reopen with their own saved ink', async t => {
+  const page = await workspace(t);
+  // Two separate Canvas documents from a legacy notebook in the same section.
+  await page.evaluate(() => localStorage.setItem('lecture-board-library-v1', JSON.stringify({
+    notebooks: [{ id: 'book', name: 'Lectures', selected: 1, groups: [{ boards: [1, 2] }],
+      details: { 1: {name: 'Optics', paper: 'grid'}, 2: {name: 'Waves'} } }]
+  })));
+  await page.reload();
+  await page.getByText('Optics', {exact:true}).click();
+  const count = label => button(page, 'Pages, page ' + label);
+  await count('1 of 1').waitFor();
+  assert.equal(await page.getByText('Canvases and sections', {exact:true}).count(), 0);
+  const draw = async y => {
+    await page.mouse.move(140,y); await page.mouse.down();
+    await page.mouse.move(205,y + 35,{steps:4}); await page.mouse.up();
+  };
+  await draw(330);
+  await button(page, 'Add page').click();
+  await count('2 of 2').waitFor();
+  assert.equal(await page.locator('[data-action="undo-ink"]').isDisabled(), true);
+  assert.equal(await page.locator('.lui-board-world').getAttribute('data-paper'),'grid');
+  await draw(400);
+  await count('2 of 2').click();
+  const list = page.getByRole('region', {name:'Pages',exact:true});
+  assert.deepEqual(await list.getByRole('button', {name: /^Page \d+$/}).allTextContents(), ['Page 1','Page 2']);
+  await list.locator('img').nth(1).waitFor();
+  assert.notEqual(await list.locator('img').nth(0).getAttribute('src'), await list.locator('img').nth(1).getAttribute('src'));
+  await button(page,'Page 1').click();
+  await button(page,'Add page').click();
+  await count('2 of 3').waitFor();
+  assert.equal(await page.locator('[data-action="undo-ink"]').isDisabled(), true);
+  await count('2 of 3').click();
+  await button(page,'Page 3').click();
+  const undo = page.locator('[data-action="undo-ink"]');
+  assert.equal(await undo.isEnabled(), true);
+  await undo.click();
+  assert.equal(await undo.isDisabled(), true);
+  await page.locator('[data-action="redo-ink"]').click();
+  await page.locator('[data-action="leave-board"]').click();
+  await page.getByText('Waves',{exact:true}).click();
+  await count('1 of 1').waitFor();
+  assert.equal(await undo.isDisabled(), true);
+  await page.reload();
+  await page.getByText('Optics',{exact:true}).click();
+  await count('3 of 3').waitFor();
+  assert.equal(await undo.isEnabled(), true);
+  assert.deepEqual(await page.evaluate(() => window.lectureCanvas.catalog().map(doc=>doc.id)), ['book/1','book/2']);
+  const state = await page.evaluate(() => window.lectureCanvasStorage.read());
+  const first = state.notebooks[0].details[1];
+  const ink = new Map(state.ink);
+  assert.equal(ink.get('book/1').length, 1);
+  assert.equal(ink.get('book/1/pages/' + first.extraPages[0].id).length, 0);
+  assert.equal(ink.get('book/1/pages/' + first.extraPages[1].id).length, 1);
+  assert.notEqual(first.thumbnail, first.extraPages[1].thumbnail);
+});
+test('continuous Canvas shows adjacent sheets, edits either visible page, and remembers its view', async t => {
+  const page = await workspace(t);
+  await create(page, 'New Canvas');
+  await button(page,'Add page').click();
+  await button(page,'Pages, page 2 of 2').click();
+  await button(page,'Continuous').click();
+  await button(page,'Pages, page 2 of 2').click();
+  await button(page,'Page 1').click();
+  const paper = page.locator('.lui-board-world');
+  const next = page.locator('[data-sheet-index="1"]');
+  const one = await paper.boundingBox();
+  const two = await next.boundingBox();
+  assert(two.y >= one.y + one.height - 1);
+  await page.mouse.move(500,400);
+  await page.mouse.wheel(0, Math.round(one.height / 3));
+  await page.waitForFunction(() => document.querySelector('[data-sheet-index="1"]').getBoundingClientRect().top < innerHeight * .85);
+  const slot = await next.boundingBox();
+  const y = slot.y + 45;
+  await page.mouse.move(420,y); await page.mouse.down();
+  await page.mouse.move(475,y + 12,{steps:4}); await page.mouse.up();
+  await button(page,'Pages, page 2 of 2').waitFor();
+  const after = await paper.boundingBox();
+  assert(Math.abs(after.y - slot.y) < 2);
+  await page.locator('[data-action="leave-board"]').click();
+  await page.reload();
+  await page.getByRole('button',{name:/^Untitled canvas /}).click();
+  await button(page,'Pages, page 2 of 2').click();
+  assert.equal(await button(page,'Continuous').getAttribute('aria-pressed'),'true');
+  await button(page,'Single page').click();
+  assert.equal(await page.locator('.lui-stack-sheet:visible').count(),0);
+  assert.equal(await page.locator('[data-action="undo-ink"]').isEnabled(),true);
+  const state = await page.evaluate(() => window.lectureCanvasStorage.read());
+  const doc = state.notebooks[0];
+  assert.equal(new Map(state.ink).get(doc.id + '/1/pages/' + doc.details[1].activePageId).length,1);
+});
+
+test('selecting a visible sheet preserves thin ink, pressure and zoom', async t => {
+  const page = await workspace(t);
+  await page.evaluate(() => {
+    const lines = [
+      {tool:'pen', width:1, opacity:100, color:'#222222', monoline:true, y:450},
+      {tool:'brush', width:4, opacity:75, color:'#156e76', y:650},
+      {tool:'marker', width:12, opacity:40, color:'#d28627', y:645}
+    ].map(({y,...stroke}) => ({...stroke, points:[500,y,60,3200,y,230]}));
+    localStorage.setItem('lecture-board-library-v1', JSON.stringify({
+      notebooks:[{id:'book',name:'Notes',selected:1,groups:[{boards:[1]}],
+        details:{1:{name:'Optics',paperColor:'#ffffff',pageView:'continuous',extraPages:[{id:'b',paperColor:'#ffffff'}]}}}],
+      ink:[['book/1/pages/b',lines]]
+    }));
+  });
+  await page.reload();
+  await page.getByText('Optics',{exact:true}).click();
+  await page.locator('[data-tool="lasso"]').click();
+  const other = page.locator('[data-sheet-index="1"]');
+  const frame = await other.boundingBox();
+  await page.mouse.move(500,400);
+  await page.mouse.wheel(0,Math.round(frame.height / 3));
+  await page.waitForFunction(() => {
+    const sheet = document.querySelector('[data-sheet-index="1"]');
+    return sheet && sheet.getBoundingClientRect().top < innerHeight * .85 && sheet.querySelector('canvas, img');
+  });
+  const box = await other.boundingBox();
+  const clip = {x:Math.round(box.x+box.width*.2),y:Math.round(box.y+box.height*.07),
+    width:Math.floor(box.width*.45),height:Math.floor(box.height*.13)};
+  const before = await page.screenshot({clip});
+  await page.mouse.click(box.x + box.width*.8,box.y + 20);
+  await button(page,'Pages, page 2 of 2').waitFor();
+  const after = await page.screenshot({clip});
+  const difference = await page.evaluate(async ([a,b]) => {
+    const pixels = async data => {
+      const img = new Image(); img.src = 'data:image/png;base64,' + data; await img.decode();
+      const canvas = document.createElement('canvas'); canvas.width = img.width; canvas.height = img.height;
+      const ctx = canvas.getContext('2d'); ctx.drawImage(img,0,0);
+      return ctx.getImageData(0,0,img.width,img.height).data;
+    };
+    const [first,second] = await Promise.all([pixels(a),pixels(b)]);
+    let ink = 0, delta = 0;
+    for (let i=0; i<first.length; i++) {
+      ink += 255 - second[i];
+      delta += Math.abs(first[i] - second[i]);
+    }
+    return ink ? delta / ink : Infinity;
+  },[before.toString('base64'),after.toString('base64')]);
+  assert(difference < .02, 'visible ink changed on selection: ' + difference);
+  await button(page,'Zoom in').click();
+  const zoom = page.locator('.lui-board-page .lui-zoom-value');
+  const level = await zoom.innerText();
+  assert.notEqual(level,'100%');
+  await page.locator('.lui-page-picker').click();
+  await button(page,'Page 1').click();
+  assert.equal(await zoom.innerText(),level);
+});
+
+test('deleting a Canvas page preserves the cover reference, surviving ink, and a blank last page', async t => {
+  const page = await workspace(t);
+  await create(page,'New Canvas');
+  const id = await page.evaluate(() => window.lectureCanvas.catalog()[0].id);
+  await button(page,'Add page').click();
+  await page.mouse.move(200,400); await page.mouse.down(); await page.mouse.move(258,434); await page.mouse.up();
+  await button(page,'Add page').click();
+  await button(page,'Pages, page 3 of 3').click();
+  const snapshot = await page.evaluate(() => window.lectureCanvasStorage.read());
+  const retained = snapshot.notebooks[0].details[1].extraPages[0];
+  const confirm = page.getByRole('dialog');
+  await button(page,'Delete page 1').click();
+  await confirm.getByRole('button',{name:'Cancel'}).click();
+  await button(page,'Delete page 1').click();
+  await confirm.getByRole('button',{name:'Delete page'}).click();
+  await button(page,'Pages, page 2 of 2').click();
+  await button(page,'Delete page 2').click();
+  await confirm.getByRole('button',{name:'Delete page'}).click();
+  await button(page,'Pages, page 1 of 1').waitFor();
+  await page.locator('[data-action="leave-board"]').click();
+  await page.reload();
+  await page.getByRole('button',{name:/^Untitled canvas /}).click();
+  assert.equal(await page.locator('[data-action="undo-ink"]').isEnabled(),true);
+  const cover = await page.evaluate(async () => {
+    const [doc] = window.lectureCanvas.catalog();
+    return {id:doc.id, image:await doc.preview()};
+  });
+  assert.equal(cover.id,id);
+  assert.equal(cover.image,retained.thumbnail);
+  await button(page,'Pages, page 1 of 1').click();
+  await button(page,'Delete page 1').click();
+  await confirm.getByText(/last page/).waitFor();
+  await confirm.getByRole('button',{name:'Delete page'}).click();
+  await button(page,'Pages, page 1 of 1').waitFor();
+  assert.equal(await page.locator('[data-action="undo-ink"]').isDisabled(),true);
+  const stored = await page.evaluate(() => window.lectureCanvasStorage.read());
+  assert.equal(new Map(stored.ink).has(id + '/pages/' + retained.id),false);
+});
+
+async function noteOnBoard(page) {
+  await create(page, 'New note');
+  await page.getByLabel('Document title').fill('Source');
+  await page.getByLabel('Note body').fill('First draft');
+  await button(page,'Back').click();
+  await create(page, 'New Board');
+  await button(page, 'Add reference').click();
+  await page.getByRole('dialog').getByRole('button').filter({hasText:'Source'}).click();
+}
+
+test('Board reference views page through saved Canvas, PDF and Note sources independently', async t => {
+  const page = await workspace(t);
+  const click = name => button(page, name).click();
+  await create(page, 'New Canvas');
+  await page.mouse.move(280, 300); await page.mouse.down(); await page.mouse.move(380, 340, {steps:5}); await page.mouse.up();
+  await click('Add page');
+  await page.mouse.move(480, 450); await page.mouse.down(); await page.mouse.move(450, 360, {steps:6}); await page.mouse.up();
+  await page.locator('[data-action="leave-board"]').click();
+  await click('Upload');
+  const file = page.waitForEvent('filechooser');
+  await click('PDF document');
+  await (await file).setFiles(require('node:path').join(__dirname, 'fixtures', 'two-pages.pdf'));
+  await page.getByText('Page 1 of 2', {exact:true}).waitFor();
+  await click('Back');
+  await create(page, 'New note');
+  const noteText = 'First note sheet\n' + Array.from({length:20}, (_, i) => 'Lecture line ' + i).join('\n') + '\nBeyond the first sheet';
+  await page.getByLabel('Note body').fill(noteText);
+  await click('Back');
+  await create(page, 'New Board');
+  const dialog = page.getByRole('dialog', {name:'Reference display'});
+  for (const [kind, title] of [['canvas','Untitled canvas'], ['pdf','two-pages'], ['note','Untitled note']]) {
+    await click('Add reference');
+    await page.getByRole('dialog').getByRole('button').filter({hasText:title}).click();
+    const card = button(page, 'Select ' + title);
+    const value = async number => {
+      const slot = card.locator('.lb-ref-page[data-page="' + number + '"]');
+      if (kind === 'note') { await slot.locator('svg').waitFor(); return slot.textContent(); }
+      const img = slot.locator('img');
+      await img.waitFor();
+      return img.getAttribute('src');
+    };
+    const first = await value(1);
+    await card.click({button:'right'});
+    await dialog.getByLabel('Slides', {exact:true}).check();
+    await dialog.locator('input[name=page]').fill('2');
+    await dialog.getByRole('button', {name:'Apply'}).click();
+    const second = await value(2);
+    assert.notEqual(first, second);
+    if (kind === 'note') assert.equal(second, 'Beyond the first sheet');
+    assert(await button(page,'Next slide').isDisabled());
+    await click('Previous slide'); assert.equal(await value(1), first);
+    await click('Next slide'); assert.equal(await value(2), second);
+    if (kind !== 'note') {
+      await click('Display');
+      await dialog.getByLabel('Long page', {exact:true}).check();
+      await dialog.getByLabel('Horizontal', {exact:true}).check();
+      await dialog.getByRole('button', {name:'Apply'}).click();
+      assert.equal(await value(1), first);
+      assert.equal(await value(2), second);
+      await click('Display');
+      await dialog.getByLabel('Single page', {exact:true}).check();
+      await dialog.getByRole('button', {name:'Apply'}).click();
+      assert.equal(await card.locator('.lb-ref-page').count(),1);
+      assert.equal(await value(2), second);
+      continue;
+    }
+    await card.click({button:'right'});
+    await dialog.getByLabel('Long page', {exact:true}).check();
+    await dialog.getByLabel('Horizontal', {exact:true}).check();
+    await dialog.getByRole('button', {name:'Apply'}).click();
+    const slots = card.locator('.lb-ref-page');
+    const offset = () => slots.evaluateAll(items => {
+      const [a,b] = items.map(n=>n.getBoundingClientRect());
+      return [b.left-a.left, b.top-a.top];
+    });
+    const [x,y] = await offset(); assert(x > 0 && Math.abs(y) < 1);
+    await click('Display');
+    await dialog.getByLabel('Vertical', {exact:true}).check();
+    await dialog.getByLabel('Rotation').fill('90');
+    await dialog.getByRole('button', {name:'Apply'}).click();
+    assert.match(await card.getAttribute('style'), /rotate\(90deg\)/);
+    const [rotatedX,rotatedY] = await offset(); assert(rotatedX < 0 && Math.abs(rotatedY) < 1);
+  }
+  await click('Back to Library');
+  const preview = page.locator('.lc-doc[data-item-kind="map"]');
+  await preview.getByText('Beyond the first sheet').waitFor();
+  assert.match(await preview.locator('foreignObject').last().getAttribute('transform'), /rotate\(90 /);
+  await page.reload();
+  await preview.locator('.lc-doc-open').click();
+  const note = button(page,'Select Untitled note');
+  await note.click({button:'right'});
+  assert(await dialog.getByLabel('Vertical',{exact:true}).isChecked());
+  assert.equal(await dialog.getByLabel('Rotation').inputValue(),'90');
+});
+
+async function selectCenteredItem(page, kind) {
+  if (kind === 'Board') {
+    await noteOnBoard(page);
+    const card = await button(page,'Select Source').boundingBox();
+    await page.mouse.move(card.x+40,card.y+40); await page.mouse.down();
+    await page.mouse.move(420,330,{steps:4}); await page.mouse.up();
+  } else {
+    await create(page,'New Canvas');
+    await page.mouse.move(390,350); await page.mouse.down();
+    await page.mouse.move(580,450,{steps:6}); await page.mouse.up();
+    await page.locator('[data-tool="lasso"]').click();
+    await page.mouse.click(390,350);
+  }
+  const frame = page.getByRole('main').locator('.lui-selection-frame');
+  await frame.waitFor();
+  return frame;
+}
+
+for (const kind of ['Board','Canvas']) test(kind + ' shows handle measurements only when rotation or size changes', async t => {
+  const page = await workspace(t);
+  const frame = await selectCenteredItem(page, kind);
+  const feedback = frame.locator('output');
+  const mouse = page.mouse;
+  const center = r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+  const pivot = center(await frame.boundingBox());
+  const start = center(await button(page, 'Drag to rotate selection').boundingBox());
+  const right = { x: pivot.x + pivot.y - start.y, y: pivot.y };
+  await mouse.move(start.x,start.y); await mouse.down();
+  assert(await feedback.isHidden());
+  await mouse.move(right.x,right.y);
+  await feedback.waitFor();
+  assert(Math.abs(parseFloat(await feedback.textContent()) - 90) <= 1);
+  await feedback.waitFor({state:'hidden'});
+  await mouse.move(right.x,right.y);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert(await feedback.isHidden(), 'stationary pointer re-opened the angle');
+  await mouse.move(start.x,start.y);
+  await feedback.waitFor();
+  assert.equal(await feedback.textContent(),'0°');
+  await mouse.up();
+  assert(await feedback.isHidden());
+
+  const card = kind === 'Board' ? button(page,'Select Source') : null;
+  const initial = card && await card.boundingBox();
+  const grip = center(await button(page, 'Drag to resize selection').boundingBox());
+  await mouse.move(grip.x,grip.y); await mouse.down();
+  assert(await feedback.isHidden());
+  await mouse.move(grip.x+46,grip.y+32);
+  await feedback.waitFor();
+  const label = await feedback.textContent();
+  assert.match(label,/^\d+%$/);
+  assert(parseInt(label) > 100);
+  if (card) assert.equal(label,Math.round((await card.boundingBox()).width / initial.width * 100) + '%');
+  await mouse.up();
+  assert(await feedback.isHidden());
+  await button(page,'Zoom in').click();
+  assert(await feedback.isHidden());
+});
+
+test('free resizing a Board reference shows width and height as percentages', async t => {
+  const page = await workspace(t);
+  await create(page,'New HTML');
+  await button(page,'Back').click();
+  await create(page,'New Board');
+  await button(page,'Add reference').click();
+  await page.getByRole('dialog').getByRole('button').filter({hasText:'Untitled HTML'}).click();
+  const card = button(page,'Select Untitled HTML');
+  const initial = await card.boundingBox();
+  const grip = await button(page,'Drag to resize selection').boundingBox();
+  const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+  await page.mouse.move(x,y); await page.mouse.down();
+  await page.mouse.move(x + initial.width / 4,y);
+  const badge = page.getByRole('main').locator('.lui-transform-feedback');
+  await badge.waitFor();
+  assert.equal(await badge.textContent(),'125% × 100%');
+  await page.mouse.up();
+  assert(await badge.isHidden());
+});
+
+async function rotateSelection(page, frame, change, expected) {
+  const bounds = await frame.boundingBox(), handle = await button(page,'Drag to rotate selection').boundingBox();
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  const hx = handle.x + handle.width / 2, hy = handle.y + handle.height / 2;
+  const angle = Math.atan2(hy-y,hx-x) + change * Math.PI / 180;
+  const radius = Math.hypot(hx-x,hy-y), badge = frame.locator('output');
+  await page.mouse.move(hx,hy); await page.mouse.down();
+  assert(await badge.isHidden());
+  await page.mouse.move(x+radius*Math.cos(angle),y+radius*Math.sin(angle));
+  await badge.waitFor();
+  const measured = parseFloat(await badge.textContent());
+  assert(Math.abs(measured-expected) <= 1, 'expected ' + expected + '°, got ' + measured + '°');
+  await page.mouse.up();
+  assert(await badge.isHidden());
+}
+
+for (const kind of ['Board','Canvas']) test(kind + ' rotation keeps the original zero across separate handle drags', async t => {
+  const page = await workspace(t);
+  const frame = await selectCenteredItem(page, kind);
+  await rotateSelection(page,frame,30,30);
+  await rotateSelection(page,frame,15,45);
+  await rotateSelection(page,frame,-55,-10);
+});
+
+test('lasso rotation survives reopening and the Rotate menu sets an absolute angle for ink', async t => {
+  const page = await workspace(t);
+  await create(page,'New Canvas');
+  for (const y of [360,405]) {
+    await page.mouse.move(410,y); await page.mouse.down();
+    await page.mouse.move(570,y+12,{steps:6}); await page.mouse.up();
+  }
+  async function selectBoth() {
+    const lasso = page.locator('[data-tool="lasso"]');
+    if (await lasso.getAttribute('aria-pressed') !== 'true') await lasso.click();
+    await page.mouse.move(375,280); await page.mouse.down();
+    for (const [x,y] of [[610,280],[610,500],[375,500],[375,280]]) await page.mouse.move(x,y,{steps:5});
+    await page.mouse.up();
+  }
+  await selectBoth();
+  const frame = page.getByRole('main').locator('.lui-selection-frame');
+  await frame.waitFor();
+  await rotateSelection(page,frame,30,30);
+  await page.locator('[data-action="leave-board"]').click();
+  await page.reload();
+  await page.getByRole('button',{name:/^Untitled canvas /}).click();
+  await selectBoth();
+  await rotateSelection(page,frame,15,45);
+  await page.mouse.click(490,386,{button:'right'});
+  assert.equal(await page.locator('.lui-context-selection').textContent(),'2 selected');
+  await page.locator('[data-action="context-rotate"]').click();
+  const slider = page.locator('#lui-transform-angle');
+  assert(Math.abs(Number(await slider.inputValue())-45) <= 1);
+  await slider.click();
+  assert.equal(await slider.inputValue(),'0');
+  await page.locator('[data-action="context-transform-apply"]').click();
+  await rotateSelection(page,frame,15,15);
+  await page.locator('[data-action="leave-board"]').click();
+  const angles = await page.evaluate(async () => (await window.lectureCanvasStorage.read()).ink[0][1].map(stroke => stroke.rotation));
+  assert.equal(angles.length,2);
+  assert(angles.every(angle => Math.abs(angle-15) <= 1));
+});
+
+for (const kind of ['Board','Canvas']) test(kind + ' selection handles keep their screen size, alignment and touch targets while zooming', async t => {
+  const page = await workspace(t);
+  const active = page.getByRole('main');
+  const frame = await selectCenteredItem(page,kind);
+  const rotate = button(page,'Drag to rotate selection');
+  await rotate.waitFor();
+  const point = b => ({x:b.x+b.width/2,y:b.y+b.height/2});
+  const original = await frame.boundingBox();
+  const pivot = point(original);
+  async function handles() {
+    return frame.evaluate(el => [...el.querySelectorAll('button')].map(button => {
+      const r = button.getBoundingClientRect(), x = r.left + r.width/2, y = r.top + r.height/2;
+      const glyph = button.firstElementChild ? getComputedStyle(button.firstElementChild) : getComputedStyle(button,'::after');
+      const hit = document.elementFromPoint(x,y);
+      return {size:[r.width,r.height,glyph.width,glyph.height], x,y, reachable:button.contains(hit), hit:hit?.outerHTML.slice(0,110)};
+    }));
+  }
+  const initial = await handles();
+  const sizes = initial.map(h=>h.size);
+  assert.deepEqual(sizes,[[44,44,'22px','22px'],[44,44,'12px','12px']]);
+  assert(Math.abs(initial[0].x-pivot.x)<1 && Math.abs(initial[0].y-original.y+17)<1);
+  assert(Math.abs(initial[1].x-original.x-original.width-3)<1 && Math.abs(initial[1].y-original.y-original.height-3)<1);
+  async function wheel(delta) {
+    await page.mouse.move(pivot.x,pivot.y);
+    await page.keyboard.down('Control'); await page.mouse.wheel(0,delta); await page.keyboard.up('Control');
+  }
+  await wheel(180);
+  await page.waitForFunction(() => parseFloat(document.querySelector('main:not([hidden]) .lui-zoom-value').textContent)<30);
+  const small = await handles();
+  assert.deepEqual(small.map(h=>h.size),sizes);
+  assert(small.every(h=>h.reachable));
+  await active.getByRole('button',{name:'Reset zoom'}).click();
+  for (let i=0;i<3;i++) await wheel(-180);
+  await page.waitForFunction(() => document.querySelector('main:not([hidden]) .lui-zoom-value').textContent==='1600%');
+  const large = await handles();
+  assert.deepEqual(large.map(h=>h.size),sizes);
+  assert(large.every(h=>h.reachable),'occluded selection handle: ' + JSON.stringify(large));
+});
+
+test('Board reference resize locks proportion, rotation can be dragged and touch hold opens display', async t => {
+  const page = await workspace(t);
+  await noteOnBoard(page);
+  const card = button(page,'Select Source');
+  const dimensions = () => card.evaluate(n=>[parseFloat(n.style.width),parseFloat(n.style.height)]);
+  const [w,h] = await dimensions();
+  let grip = await button(page, 'Drag to resize selection').boundingBox();
+  await page.mouse.move(grip.x+10,grip.y+10); await page.mouse.down();
+  await page.mouse.move(grip.x+110,grip.y+10,{steps:5}); await page.mouse.up();
+  const [width,height] = await dimensions();
+  assert(width > w && Math.abs(width/height-w/h) < .001);
+  grip = await button(page, 'Drag to rotate selection').boundingBox();
+  const center = await card.boundingBox();
+  await page.mouse.move(grip.x+15,grip.y+15); await page.mouse.down();
+  await page.mouse.move(center.x+center.width,center.y+center.height*.7,{steps:6}); await page.mouse.up();
+  assert.match(await card.getAttribute('style'), /rotate\(\d+deg\)/);
+  await button(page,'Undo').click();
+  assert.doesNotMatch(await card.getAttribute('style'), /rotate/);
+  const touch = await page.context().newCDPSession(page);
+  const rect = await card.boundingBox();
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:rect.x+50,y:rect.y+40}]});
+  const dialog = page.getByRole('dialog',{name:'Reference display'});
+  await dialog.waitFor();
+  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await dialog.getByLabel('Rotation').fill('35');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  assert.doesNotMatch(await card.getAttribute('style'), /rotate/);
+});
+
+test('touch resizes a rotated Board card from the visible bottom right and a pinch cancels a handle drag', async t => {
+  const page = await workspace(t);
+  await noteOnBoard(page);
+  const card = button(page,'Select Source');
+  await card.click({button:'right'});
+  const dialog = page.getByRole('dialog',{name:'Reference display'});
+  await dialog.getByLabel('Rotation').fill('180');
+  await dialog.getByRole('button',{name:'Apply'}).click();
+  await button(page,'Zoom out').click();
+  const touch = await page.context().newCDPSession(page);
+  const send = (type,points) => touch.send('Input.dispatchTouchEvent',{type,touchPoints:points});
+  const grip = async () => {
+    const box = await button(page,'Drag to resize selection').boundingBox();
+    return {x:box.x+box.width/2,y:box.y+box.height/2,id:1};
+  };
+  const before = await card.boundingBox();
+  const start = await grip();
+  await send('touchStart',[start]);
+  await send('touchMove',[{...start,x:start.x+30,y:start.y+28}]);
+  await send('touchEnd',[]);
+  const after = await card.boundingBox();
+  assert(after.width > before.width && after.height > before.height);
+  assert(Math.abs(after.x-before.x)<1 && Math.abs(after.y-before.y)<1);
+  const committed = await card.evaluate(el=>[el.style.width,el.style.height,el.style.transform]);
+  const next = await grip(), moved = {...next,x:next.x+30,y:next.y+20};
+  await send('touchStart',[next]); await send('touchMove',[moved]);
+  assert.notEqual(await card.evaluate(el=>el.style.width),committed[0]);
+  const feedback = page.getByRole('main').locator('.lui-transform-feedback');
+  await feedback.waitFor();
+  await send('touchStart',[moved,{x:moved.x+50,y:moved.y,id:2}]);
+  assert(await feedback.isHidden());
+  await send('touchEnd',[]);
+  assert.deepEqual(await card.evaluate(el=>[el.style.width,el.style.height,el.style.transform]),committed);
+});
+
+for (const kind of ['Board','Canvas']) test(kind + ' pans and zooms around the pointer, supporting two-finger gestures and reset', async t => {
+  const page = await workspace(t);
+  await create(page, 'New ' + kind);
+  const active = page.getByRole('main');
+  const surface = active.locator(kind === 'Board' ? '.lb-viewport' : '.lui-surface');
+  const world = active.locator(kind === 'Board' ? '.lb-world' : '.lui-board-world');
+  const indicator = active.locator('.lui-zoom-value');
+  const box = await surface.boundingBox();
+  const x = Math.round(box.x + box.width * .63), y = Math.round(box.y + box.height * .62);
+  const bounds = () => world.boundingBox();
+  const before = await bounds();
+  await page.mouse.move(x,y);
+  await page.keyboard.down('Control'); await page.mouse.wheel(0,-65); await page.keyboard.up('Control');
+  await page.waitForFunction(sel => Number(getComputedStyle(document.querySelector(sel)).getPropertyValue('--board-zoom')) > 1.1,
+    kind === 'Board' ? '.lb-world' : '.lui-board-world');
+  const after = await bounds();
+  assert(Math.abs((x-before.x)/before.width - (x-after.x)/after.width) < .005);
+  assert(Math.abs((y-before.y)/before.height - (y-after.y)/after.height) < .005);
+  await indicator.click();
+  await page.mouse.move(x,y); await page.mouse.down({button:'middle'}); await page.mouse.move(x+65,y+25); await page.mouse.up({button:'middle'});
+  assert(Math.abs((await bounds()).x-before.x-65) < 2);
+  await indicator.click();
+  await page.mouse.move(x,y);
+  await page.mouse.wheel(28,35);
+  await page.waitForFunction(sel => Number.parseFloat(document.querySelector(sel).style.getPropertyValue('--pan-y')) < -25,
+    kind === 'Board' ? '.lb-world' : '.lui-board-world');
+  await indicator.click();
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.down('Space');
+  await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+48,y-15); await page.mouse.up();
+  await page.keyboard.up('Space');
+  assert(Math.abs((await bounds()).x-before.x-48) < 2);
+  await indicator.click();
+  const touch = await page.context().newCDPSession(page);
+  const points = (spread, dx) => [{x:x-spread+dx,y,id:1},{x:x+spread+dx,y,id:2}];
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(40,0)});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points(60,16)});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  assert.equal(await indicator.textContent(),'150%');
+  assert(Math.abs((await bounds()).x + ((x-before.x)/before.width)*(await bounds()).width - (x+16)) < 2);
+  await indicator.click();
+  assert.equal(await indicator.textContent(),'100%');
+  assert(Math.abs((await bounds()).x-before.x) < 1);
+  if (kind === 'Canvas') assert(await active.locator('[data-action="undo-ink"]').isDisabled());
+});
+
+test('two fingers take over a card drag without committing the tentative move', async t => {
+  const page = await workspace(t);
+  await noteOnBoard(page);
+  const card = button(page,'Select Source');
+  const rect = await card.boundingBox(), before = await card.evaluate(n=>n.style.transform);
+  const touch = await page.context().newCDPSession(page);
+  const first = {x:rect.x+28,y:rect.y+28,id:1};
+  const drag = {...first,x:first.x+24};
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[first]});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[drag]});
+  assert.notEqual(await card.evaluate(n=>n.style.transform),before);
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[drag,{...drag,x:drag.x+100,id:2}]});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[drag,{...drag,x:drag.x+130,id:2}]});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  assert.equal(await card.evaluate(n=>n.style.transform),before);
+  assert.equal(await page.getByRole('main').locator('.lui-zoom-value').textContent(),'130%');
+});
+
+test('saving a source publishes a durable Board preview before navigation and repeated reads reuse it', async t => {
+  const page = await workspace(t);
+  await noteOnBoard(page);
+  const readCopy = async text => {
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+      const saved = await page.evaluate(async value => {
+        if (!(await indexedDB.databases()).some(db => db.name === 'lecture-previews')) return false;
+        const db = await new Promise(resolve => { const r=indexedDB.open('lecture-previews');r.onsuccess=()=>resolve(r.result); });
+        if (!db.objectStoreNames.contains('copies')) { db.close();return false; }
+        try {
+          const rows=await new Promise(resolve=>{ const r=db.transaction('copies').objectStore('copies').getAll();r.onsuccess=()=>resolve(r.result); });
+          return rows.some(row=>row.value?.includes(value));
+        } finally { db.close(); }
+      },text);
+      if (saved) return;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    assert.fail('No saved Board preview containing ' + text);
+  };
+  await readCopy('First draft');
+  await button(page,'Select Source').click();
+  await button(page,'Open').click();
+  await page.getByLabel('Note body').fill('Revised while editing');
+  await readCopy('Revised while editing');
+  await page.addInitScript(() => {
+    window.compilations = 0;
+    const serialize = XMLSerializer.prototype.serializeToString;
+    XMLSerializer.prototype.serializeToString = function(node) {
+      if (node.classList?.contains('lb-map-preview')) window.compilations++;
+      return serialize.call(this,node);
+    };
+  });
+  await page.reload();
+  const gallery = page.locator('.lc-doc .lb-map-preview');
+  await gallery.getByText('Revised while editing').waitFor();
+  await button(page,'Enlarge preview of Untitled Board').click();
+  await page.getByRole('dialog').getByText('Revised while editing').waitFor();
+  assert.equal(await page.evaluate(()=>window.compilations),0);
+});
+
+test('an autosaved Canvas keeps its preview when panning, leaving and browsing the gallery', async t => {
+  const page = await workspace(t);
+  await create(page, 'New Canvas');
+  await page.evaluate(() => {
+    window.previewRenders = 0;
+    const encode = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = function(...args) {
+      if (!this.isConnected) window.previewRenders++;
+      return encode.apply(this,args);
+    };
+  });
+  await page.mouse.move(330,320); await page.mouse.down(); await page.mouse.move(530,415,{steps:12}); await page.mouse.up();
+  await page.waitForFunction(() => window.previewRenders > 0);
+  const saved = await page.evaluate(()=>window.previewRenders);
+  await page.mouse.move(550,450); await page.mouse.wheel(20,30);
+  await page.locator('[data-action="leave-board"]').click();
+  await page.locator('.lc-doc[data-item-kind="canvas"] .lc-thumbnail').waitFor();
+  await button(page,'Enlarge preview of Untitled canvas').click();
+  await page.getByRole('dialog').locator('img').waitFor();
+  assert.equal(await page.evaluate(()=>window.previewRenders),saved);
+});

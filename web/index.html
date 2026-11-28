@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Lecture Atlas</title>
+  <link rel="icon" href="assets/app.png">
+  <script src="colors.js"></script>
+  <script src="appearance.js"></script>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="canvas.css">
+  <link rel="stylesheet" href="mini-apps.css">
+  <link rel="stylesheet" href="board.css">
+  <link rel="stylesheet" href="catalog.css">
+</head>
+<body>
+<div id="lecture-app-ui" data-ink2tex-preview>
+  <main class="lui-library lc-page" data-screen="library" aria-labelledby="lui-library-title">
+    <aside class="lc-sidebar" aria-label="Library sidebar">
+      <button type="button" class="lui-brand" data-route="library" aria-label="Lecture Atlas home">
+        <img width="38" height="38" src="assets/app.png" alt="" draggable="false"><span>Lecture Atlas</span>
+      </button>
+      <nav id="workspace-navigation" class="lc-nav" aria-label="Workspace">
+        <button type="button" class="lc-nav-link" data-route="library" aria-label="Library" title="Library">
+          <span class="lc-nav-icon" data-art="library" aria-hidden="true"></span><span>Library</span>
+        </button>
+        <button type="button" id="open-app-settings" class="lc-nav-link" aria-label="App settings" title="App settings" aria-haspopup="dialog" aria-controls="app-settings" disabled>
+          <span class="lc-nav-icon" data-art="settings" aria-hidden="true"></span><span>Settings</span>
+        </button>
+      </nav>
+    </aside>
+    <div class="lc-workspace">
+    <nav class="lc-path" aria-label="Folder path" hidden></nav>
+    <div class="lui-page-heading">
+      <div class="lc-heading"><h1 id="lui-library-title">Library</h1><button type="button" class="lf-rename lui-icon-button" aria-label="Rename folder" hidden><span data-art="pencil" aria-hidden="true"></span></button><button type="button" class="lf-settings lui-icon-button" aria-label="Folder appearance" hidden><span data-art="settings" aria-hidden="true"></span></button></div>
+      <div class="lc-actions">
+        <button type="button" class="lui-quiet lc-new-group"><span class="lc-folder-icon" aria-hidden="true"></span>New folder</button>
+        <button type="button" class="lui-primary lc-create"><span class="lui-action-art" data-art="add" aria-hidden="true"></span><span class="lc-create-label"></span></button>
+      </div>
+    </div>
+    <div class="lc-toolbar" role="group" aria-label="Library actions">
+      <div class="lc-tool">
+        <button type="button" class="lc-tool-button" aria-label="New" aria-controls="lc-new-menu" aria-expanded="false" disabled>
+          <span class="lc-action-icon lc-new-icon" aria-hidden="true"><i>+</i></span>
+          <span class="lc-tool-copy"><strong>New</strong><small>Create a document or folder</small></span>
+          <span class="lc-chevron" aria-hidden="true"></span>
+        </button>
+        <div class="lc-options" id="lc-new-menu" role="group" aria-label="Create new" hidden></div>
+      </div>
+      <div class="lc-tool">
+        <button type="button" class="lc-tool-button" aria-label="Upload" aria-controls="lc-upload-menu" aria-expanded="false" disabled>
+          <span class="lc-action-icon lc-upload-icon" aria-hidden="true"><i>↑</i></span>
+          <span class="lc-tool-copy"><strong>Upload</strong><small>Import a file from this device</small></span>
+          <span class="lc-chevron" aria-hidden="true"></span>
+        </button>
+        <div class="lc-options" id="lc-upload-menu" role="group" aria-label="Upload from device" hidden></div>
+      </div>
+    </div>
+    <label class="lc-search"><span class="lc-search-icon" aria-hidden="true"></span><input type="search" aria-label="Search Library" autocomplete="off" placeholder="Search by name or tag"></label>
+    <p class="lc-status" role="status"></p>
+    <div class="lc-results"></div>
+    <a class="lui-quiet lui-archive" href="https://lecture.invalid/archive" hidden>Previous workspace library</a>
+    </div>
+  </main>
+
+  <dialog id="app-settings" class="lui-dialog" aria-labelledby="settings-title">
+    <div class="settings-layout">
+      <aside class="settings-sidebar" aria-label="Settings sidebar">
+        <h2 id="settings-title">Settings</h2>
+        <span id="settings-category" class="settings-section" title="Appearance"><span data-art="palette" aria-hidden="true"></span><span>Appearance</span></span>
+      </aside>
+      <section class="settings-content" aria-labelledby="appearance-title">
+        <header>
+          <h2 id="appearance-title">Appearance</h2>
+          <form method="dialog"><button class="lui-icon-button" aria-label="Close settings" title="Close settings"><span class="settings-close" aria-hidden="true"></span></button></form>
+        </header>
+        <fieldset>
+          <legend>Color mode</legend>
+          <div class="settings-modes">
+            <label><input type="radio" name="color-mode" value="system"><span class="mode-preview preview-system" aria-hidden="true"></span><span class="mode-name">System</span></label>
+            <label><input type="radio" name="color-mode" value="light"><span class="mode-preview preview-light" aria-hidden="true"></span><span class="mode-name">Light</span></label>
+            <label><input type="radio" name="color-mode" value="dark"><span class="mode-preview preview-dark" aria-hidden="true"></span><span class="mode-name">Dark</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Accent color</legend>
+          <div class="settings-accents">
+            <button type="button" class="settings-custom-accent" aria-haspopup="dialog" aria-controls="lui-color-picker" aria-pressed="false">
+              <span class="accent-swatch" aria-hidden="true"></span>Custom
+            </button>
+          </div>
+        </fieldset>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog class="lui-dialog lc-dialog" aria-labelledby="lc-dialog-title">
+    <form class="lui-notebook-form">
+      <h2 id="lc-dialog-title">New folder</h2>
+      <label for="lc-folder-name">Folder name</label>
+      <input id="lc-folder-name" maxlength="100" required autocomplete="off">
+      <p class="lui-error" role="alert"></p>
+      <div class="lui-dialog-actions"><button type="button" class="lui-quiet">Cancel</button><button type="submit" class="lui-primary">Create</button></div>
+    </form>
+  </dialog>
+
+  <main class="lui-library lm-screen" data-screen="mini" hidden></main>
+
+  <main class="lui-map-page" data-screen="map" hidden></main>
+  <template id="lui-selection-frame-template">
+    <div class="lui-selection-frame" hidden>
+      <button type="button" class="lui-selection-handle lui-rotate-handle" data-selection-handle="rotate" aria-label="Drag to rotate selection" data-tooltip="Drag to rotate selection"><span aria-hidden="true">↻</span></button>
+      <button type="button" class="lui-selection-handle lui-resize-handle" data-selection-handle="resize" aria-label="Drag to resize selection" data-tooltip="Drag to resize selection"></button>
+      <output class="lui-transform-feedback" aria-live="off" hidden></output>
+    </div>
+  </template>
+  <button class="lui-source-backdrop" type="button" aria-label="Return to Board" hidden></button>
+
+  <main class="lui-board-page" data-screen="canvas" aria-labelledby="lui-notebook-title" hidden>
+    <div class="lui-surface" role="region" aria-label="Drawing area">
+      <div class="lui-paper-stack">
+      <div class="lui-stack-sheets" aria-hidden="true"></div>
+      <div class="lui-board-world" data-paper="blank">
+        <div class="lui-page-background" aria-hidden="true"></div>
+        <div class="lui-paper-ruling" aria-hidden="true"></div>
+        <canvas class="lui-highlight-ink" aria-hidden="true"></canvas>
+        <canvas class="lui-ink" aria-label="Canvas ink"></canvas>
+        <canvas class="lui-live-ink" aria-hidden="true"></canvas>
+        <div class="lui-inline-text" hidden>
+          <textarea aria-label="Canvas text box" placeholder="Type here…" rows="1" maxlength="1500" spellcheck="false"></textarea>
+        </div>
+        <div class="lui-ruler-overlay" role="group" aria-label="Ruler" hidden>
+          <button type="button" class="lui-ruler-body" data-ruler-control="move" aria-label="Move ruler"></button>
+          <button type="button" class="lui-ruler-handle" data-ruler-control="start" aria-label="Resize from the left end" data-tooltip="Drag to resize">
+            <span class="lui-ruler-grip" aria-hidden="true">↔</span>
+          </button>
+          <button type="button" class="lui-ruler-handle" data-ruler-control="rotate" aria-label="Rotate ruler" data-tooltip="Drag to rotate">
+            <span class="lui-ruler-angle" aria-hidden="true"><span>↻</span><span class="lui-ruler-degrees">0°</span></span>
+          </button>
+          <button type="button" class="lui-ruler-handle" data-ruler-control="end" aria-label="Resize from the right end" data-tooltip="Drag to resize">
+            <span class="lui-ruler-grip" aria-hidden="true">↔</span>
+          </button>
+        </div>
+      </div>
+      </div>
+      <button type="button" class="lui-properties-trigger" data-action="toggle-selection-properties" aria-label="Show properties" aria-expanded="false" title="Show properties" hidden><span data-art="settings" aria-hidden="true"></span></button>
+      <div id="lui-text-property-bar" class="lui-property-bar lui-inline-text-tools" role="group" aria-label="Text formatting" hidden>
+        <select id="lui-text-font" aria-label="Font" title="Font"></select>
+        <div class="lui-property-value lui-text-size-value"><input id="lui-text-size" type="number" min="1" max="96" value="24" aria-label="Font size" title="Font size · Drag up or down or type"></div>
+        <input id="lui-text-color" type="color" value="#20202a" aria-label="Text color" title="Text color">
+        <div class="lui-text-options">
+          <div class="lui-text-control-group" role="group" aria-label="Text emphasis">
+            <button type="button" data-text-style="bold" aria-label="Bold" aria-pressed="false" title="Bold"><b aria-hidden="true">B</b></button>
+            <button type="button" data-text-style="italic" aria-label="Italic" aria-pressed="false" title="Italic"><i aria-hidden="true">I</i></button>
+            <button type="button" data-text-style="underline" aria-label="Underline" aria-pressed="false" title="Underline"><span aria-hidden="true">U</span></button>
+          </div>
+          <div class="lui-text-control-group" role="group" aria-label="Text alignment">
+            <button type="button" data-text-align="left" aria-label="Align left" aria-pressed="true" title="Align left"><span class="lui-text-align-icon" aria-hidden="true"></span></button>
+            <button type="button" data-text-align="center" aria-label="Align center" aria-pressed="false" title="Align center"><span class="lui-text-align-icon" aria-hidden="true"></span></button>
+            <button type="button" data-text-align="right" aria-label="Align right" aria-pressed="false" title="Align right"><span class="lui-text-align-icon" aria-hidden="true"></span></button>
+          </div>
+        </div>
+        <div class="lui-property-commands">
+          <button type="button" data-action="delete-inline-text" aria-label="Delete text box" title="Delete text box" hidden><span class="lui-action-art" data-art="trash" aria-hidden="true"></span></button>
+          <button type="button" data-action="edit-selected-text" aria-label="Edit text" title="Edit text" hidden><span data-art="pencil" aria-hidden="true"></span></button>
+          <button type="button" data-action="finish-inline-text" aria-label="Done editing text" title="Done"><span class="lui-action-art" data-art="done" aria-hidden="true"></span></button>
+          <button type="button" data-action="toggle-selection-properties" aria-label="Hide properties" aria-expanded="true" title="Hide properties"><span data-art="settings" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <div id="lui-ink-property-bar" class="lui-property-bar lui-ink-selection-tools" role="group" aria-label="Ink properties" hidden>
+        <div class="lui-property-value lui-edit-ink-width-field"><span aria-hidden="true">W</span><input id="lui-edit-ink-width" type="number" min="0.5" max="96" step="0.5" aria-label="Stroke width" title="Stroke width · Drag up or down or type"></div>
+        <div class="lui-property-value"><span aria-hidden="true">Opa%</span><input id="lui-edit-ink-opacity" type="number" min="0" max="100" step="1" aria-label="Opacity (%)" title="Opacity · Drag up or down or type"></div>
+        <input id="lui-edit-ink-color" type="color" value="#20202a" aria-label="Ink color" title="Ink color">
+        <div class="lui-property-commands">
+          <button type="button" data-action="delete-ink-selection" aria-label="Delete selection" title="Delete selection"><span class="lui-action-art" data-art="trash" aria-hidden="true"></span></button>
+          <button type="button" data-action="toggle-selection-properties" aria-label="Hide properties" aria-expanded="true" title="Hide properties"><span data-art="settings" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <span class="lui-ink-cursor" aria-hidden="true" hidden></span>
+      <div class="lui-recognition-hold" aria-hidden="true" hidden>
+        <span class="lui-hold-mark lui-action-art"></span><span class="lui-hold-label"></span>
+      </div>
+    </div>
+    <div class="lui-board-chrome">
+      <div class="lui-board-return">
+        <button type="button" class="lui-icon-button lui-back" data-action="leave-board" aria-label="Back" data-tooltip="Back">
+          <span class="lui-action-art" data-art="back" aria-hidden="true"></span>
+        </button>
+        <h1 class="lui-board-heading">
+          <button type="button" class="lui-board-name" data-action="rename-board" aria-haspopup="dialog" aria-label="Rename canvas: Untitled canvas" data-tooltip="Rename canvas">
+            <span id="lui-notebook-title">Untitled canvas</span>
+            <span data-art="pencil" aria-hidden="true"></span>
+          </button>
+        </h1>
+        <div class="lui-board-history" role="group" aria-label="Canvas history">
+          <button type="button" class="lui-icon-button" data-action="undo-ink" aria-label="Undo" data-tooltip="Undo" disabled><span data-art="undo" aria-hidden="true"></span></button>
+          <button type="button" class="lui-icon-button" data-action="redo-ink" aria-label="Redo" data-tooltip="Redo" disabled><span data-art="redo" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <div class="lui-dock-wrap">
+        <div class="lui-tool-dock" role="group" aria-label="Canvas tools"></div>
+      </div>
+      <div class="lui-picker-wrap">
+        <button type="button" class="lui-insert-button" data-action="insert-menu" aria-expanded="false" aria-controls="lui-insert-menu">
+          <span class="lui-action-art" data-art="add" aria-hidden="true"></span>
+          Insert
+        </button>
+        <button type="button" class="lui-icon-button lui-more" data-action="board-menu" aria-expanded="false" aria-controls="lui-board-menu" aria-label="Canvas menu" data-tooltip="Canvas menu"><span class="lui-action-art" data-art="more" aria-hidden="true"></span></button>
+        <section id="lui-board-menu" class="lui-board-menu" aria-label="Canvas menu" hidden>
+          <button type="button" class="lui-quiet" data-action="board-config"><span data-art="settings" aria-hidden="true"></span>Configuration</button>
+          <button type="button" class="lui-quiet" data-action="menu-rename"><span data-art="pencil" aria-hidden="true"></span>Rename</button>
+          <button type="button" class="lui-quiet" data-workspace-expand><span class="lui-action-art" data-art="resize" aria-hidden="true"></span>Expand editor</button>
+        </section>
+        <section id="lui-insert-menu" class="lui-board-menu lui-insert-menu" aria-label="Insert menu" hidden>
+          <button type="button" class="lui-quiet" data-action="board-insert-text"><span data-art="text" aria-hidden="true"></span>Insert text</button>
+          <button type="button" class="lui-quiet" data-action="board-insert-image"><span data-art="gallery" aria-hidden="true"></span>Insert image</button>
+          <button type="button" class="lui-quiet" data-action="board-insert-shape"><span data-art="shape" aria-hidden="true"></span>Insert shape</button>
+          <button type="button" class="lui-quiet" data-action="board-insert-pdf"><span data-art="pdf" aria-hidden="true"></span>Insert PDF</button>
+        </section>
+      </div>
+    </div>
+    <div class="lui-zoom" role="group" aria-label="Canvas zoom">
+      <button type="button" data-action="zoom-out" aria-label="Zoom out"><span class="lui-action-art" data-art="zoom-out" aria-hidden="true"></span></button>
+      <button type="button" class="lui-zoom-value" data-action="zoom-reset" aria-label="Reset zoom" title="Reset zoom and position">100%</button>
+      <button type="button" data-action="zoom-in" aria-label="Zoom in"><span class="lui-action-art" data-art="zoom-in" aria-hidden="true"></span></button>
+      <button type="button" data-action="zoom-fit" data-fit-page hidden>Fit page</button>
+    </div>
+    <div class="lui-page-controls" role="group" aria-label="Canvas pages">
+      <button type="button" class="lui-page-picker" data-action="toggle-pages" aria-controls="lui-page-list" aria-expanded="false">
+        <span class="lui-page-symbol" aria-hidden="true"></span><span class="lui-page-position">1 / 1</span>
+      </button>
+      <button type="button" class="lui-add-page" data-action="add-page" aria-label="Add page" title="Add page"><span class="lui-action-art" data-art="add" aria-hidden="true"></span></button>
+      <section id="lui-page-list" aria-label="Pages" hidden>
+        <h2>Pages</h2>
+        <div class="lui-page-modes" role="group" aria-label="Page view">
+          <button type="button" data-page-view="single" aria-pressed="true">Single page</button>
+          <button type="button" data-page-view="continuous" aria-pressed="false">Continuous</button>
+        </div>
+        <div class="lui-page-rows"></div>
+      </section>
+    </div>
+    <p class="lui-board-status" role="status" hidden></p>
+    <section id="lui-tool-properties" class="lui-tool-properties" aria-labelledby="lui-tool-properties-title" hidden></section>
+    <section class="lui-context-menu" aria-label="Selection actions" hidden>
+      <div class="lui-context-options">
+        <p class="lui-context-selection" hidden></p>
+        <button type="button" data-action="context-copy"><span class="lui-action-art" data-art="copy" aria-hidden="true"></span>Copy</button>
+        <button type="button" data-action="context-paste"><span class="lui-action-art" data-art="paste" aria-hidden="true"></span>Paste</button>
+        <button type="button" data-action="context-resize" aria-expanded="false"><span class="lui-action-art" data-art="resize" aria-hidden="true"></span>Resize<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
+        <button type="button" data-action="context-rotate" aria-expanded="false"><span class="lui-action-art" data-art="rotate" aria-hidden="true"></span>Rotate<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
+        <button type="button" data-action="context-properties" hidden><span data-art="settings" aria-hidden="true"></span>Properties</button>
+        <button type="button" data-action="context-delete" aria-keyshortcuts="Delete" hidden><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Delete<kbd aria-hidden="true">Del</kbd></button>
+        <hr>
+        <button type="button" data-action="context-recognize"><span class="lui-action-art" data-art="scan" aria-hidden="true"></span>Pattern recognition</button>
+        <button type="button" data-action="context-equation"><span class="lui-action-art" data-art="equation" aria-hidden="true"></span>Convert to Equation</button>
+        <button type="button" data-action="context-edit-image" hidden><span data-art="crop" aria-hidden="true"></span>Edit image</button>
+        <button type="button" data-action="context-create-image" hidden><span data-art="gallery" aria-hidden="true"></span>Create image from selection</button>
+        <hr>
+        <button type="button" data-action="context-shapes" aria-expanded="false"><span data-art="shape" aria-hidden="true"></span>Insert shape<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
+        <button type="button" data-action="context-insert-text"><span data-art="text" aria-hidden="true"></span>Insert text</button>
+        <button type="button" data-action="context-image"><span data-art="gallery" aria-hidden="true"></span>Insert image</button>
+      </div>
+      <div class="lui-shape-options" hidden>
+        <button type="button" data-action="context-shape-back"><span class="lui-action-art" data-art="back" aria-hidden="true"></span>Insert shape</button>
+        <div class="lui-shape-grid"></div>
+      </div>
+      <div class="lui-transform-options" hidden>
+        <button type="button" data-action="context-transform-back"><span class="lui-action-art" data-art="back" aria-hidden="true"></span><span class="lui-transform-title">Resize</span></button>
+        <div class="lui-config-field">
+          <label for="lui-transform-scale">Scale</label><output for="lui-transform-scale">100%</output>
+          <input id="lui-transform-scale" type="range" min="20" max="400" step="1" value="100">
+        </div>
+        <div class="lui-config-field">
+          <label for="lui-transform-angle">Rotation</label><output for="lui-transform-angle">0°</output>
+          <input id="lui-transform-angle" type="range" min="-180" max="180" step="1" value="0">
+        </div>
+        <button type="button" class="lui-transform-apply" data-action="context-transform-apply">Apply</button>
+      </div>
+    </section>
+    <input type="file" class="lui-pdf-picker" accept="application/pdf,.pdf" aria-label="Choose PDF for canvas" hidden>
+  </main>
+
+  <dialog class="lui-dialog lui-pdf-dialog" aria-labelledby="lui-pdf-title">
+    <div class="lui-notebook-form">
+      <h2 id="lui-pdf-title">Insert PDF</h2>
+      <p class="lui-pdf-name"></p>
+      <div class="lui-configuration-tabs lui-pdf-modes" role="group" aria-label="Insert mode" hidden>
+        <button type="button" data-pdf-mode="place" aria-pressed="true">Place on current page</button>
+        <button type="button" data-pdf-mode="append" aria-pressed="false">Append pages</button>
+      </div>
+      <div class="lui-pdf-preview" aria-label="Preview of selected PDF page" role="img" hidden></div>
+      <p class="lui-pdf-status" role="status"></p>
+      <div class="lui-pdf-page-control" hidden>
+        <label for="lui-pdf-page">Page</label>
+        <input id="lui-pdf-page" type="number" inputmode="numeric" min="1" step="1" value="1">
+        <label for="lui-pdf-end" hidden>To</label>
+        <input id="lui-pdf-end" type="number" inputmode="numeric" min="1" step="1" hidden>
+        <output for="lui-pdf-page"></output>
+      </div>
+      <p class="lui-error lui-pdf-error" role="alert" hidden></p>
+      <div class="lui-dialog-actions">
+        <button type="button" class="lui-quiet" data-action="cancel-pdf">Cancel</button>
+        <button type="button" class="lui-primary" data-action="confirm-pdf" disabled>Insert page</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="lui-dialog lui-image-source-dialog" aria-labelledby="lui-image-source-title">
+    <div class="lui-notebook-form">
+      <h2 id="lui-image-source-title">Insert image</h2>
+      <div class="lui-image-sources">
+        <button type="button" class="lui-quiet" data-action="image-device"><span data-art="gallery" aria-hidden="true"></span>From device</button>
+        <button type="button" class="lui-quiet" data-action="image-camera" hidden><span data-art="camera" aria-hidden="true"></span>From camera</button>
+      </div>
+      <input type="file" class="lui-image-picker" accept="image/*" aria-label="Choose an image" hidden>
+      <video class="lui-camera-preview" autoplay playsinline muted hidden></video>
+      <p class="lui-camera-message" role="status" hidden></p>
+      <div class="lui-dialog-actions">
+        <button type="button" class="lui-quiet" data-action="cancel-image-source">Cancel</button>
+        <button type="button" class="lui-primary" data-action="capture-image" hidden disabled>Take photo</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="lui-dialog lui-image-edit-dialog" aria-labelledby="lui-image-edit-title">
+    <div class="lui-notebook-form">
+      <h2 id="lui-image-edit-title">Edit image</h2>
+      <div class="lui-image-edit-tools" role="group" aria-label="Image editing tools">
+        <button type="button" class="lui-quiet" data-image-mode="crop" aria-pressed="true"><span data-art="crop" aria-hidden="true"></span>Crop</button>
+        <button type="button" class="lui-quiet" data-image-mode="perspective" aria-pressed="false"><span data-art="perspective" aria-hidden="true"></span>Perspective</button>
+        <button type="button" class="lui-quiet" data-action="rotate-image"><span class="lui-action-art" data-art="rotate" aria-hidden="true"></span>Rotate 90°</button>
+        <button type="button" class="lui-quiet" data-action="reset-image-edit">Reset</button>
+      </div>
+      <p class="lui-image-edit-instruction">Drag the corners to frame the image.</p>
+      <div class="lui-image-edit-layout">
+        <div class="lui-image-edit-pane">
+          <p>Source</p>
+          <div class="lui-image-editor-source">
+            <img alt="Source image">
+            <canvas class="lui-image-editor-outline" aria-hidden="true"></canvas>
+            <button type="button" data-image-corner="0" aria-label="Top left corner"></button>
+            <button type="button" data-image-corner="1" aria-label="Top right corner"></button>
+            <button type="button" data-image-corner="2" aria-label="Bottom right corner"></button>
+            <button type="button" data-image-corner="3" aria-label="Bottom left corner"></button>
+          </div>
+        </div>
+        <div class="lui-image-edit-pane">
+          <p>Result</p>
+          <canvas class="lui-image-editor-result" aria-label="Edited image preview"></canvas>
+        </div>
+      </div>
+      <div class="lui-dialog-actions">
+        <button type="button" class="lui-quiet" data-action="cancel-image-edit">Cancel</button>
+        <button type="button" class="lui-primary" data-action="apply-image-edit">Apply</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="lui-dialog lui-equation-dialog" aria-labelledby="lui-equation-title">
+    <div class="lui-notebook-form">
+      <h2 id="lui-equation-title">Convert to Equation</h2>
+      <p class="lui-equation-hint" role="status"></p>
+      <label for="lui-equation-text">LaTeX</label>
+      <textarea id="lui-equation-text" rows="3" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="\frac{a}{b} = x^{2}" aria-describedby="lui-equation-message"></textarea>
+      <div class="lui-equation-preview" aria-label="Equation preview"></div>
+      <p id="lui-equation-message" role="status" hidden></p>
+      <div class="lui-dialog-actions"><button type="button" class="lui-quiet" data-action="cancel-equation">Cancel</button><button type="button" class="lui-primary" data-action="confirm-equation" disabled>Replace selection</button></div>
+    </div>
+  </dialog>
+
+  <dialog class="lui-dialog lui-delete-page-dialog" aria-labelledby="lui-delete-page-title">
+    <form method="dialog" class="lui-notebook-form">
+      <h2 id="lui-delete-page-title">Delete page?</h2>
+      <p class="lui-delete-page-message"></p>
+      <div class="lui-dialog-actions">
+        <button type="submit" value="cancel" class="lui-quiet" autofocus>Cancel</button>
+        <button type="submit" value="delete" class="lui-primary">Delete page</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="lui-dialog lui-rename-dialog" aria-labelledby="lui-rename-title">
+    <div class="lui-notebook-form">
+      <h2 id="lui-rename-title">Rename canvas</h2>
+      <label for="lui-rename-board-name">Canvas name</label>
+      <input id="lui-rename-board-name" maxlength="80" autocomplete="off" required>
+      <div class="lui-dialog-actions">
+        <button type="button" class="lui-quiet" data-action="cancel-rename">Cancel</button>
+        <button type="button" class="lui-primary" data-action="confirm-rename">Rename</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="lui-dialog lui-board-config-dialog" aria-labelledby="lui-board-config-title">
+    <div class="lui-notebook-form">
+      <h2 id="lui-board-config-title">Canvas configuration</h2>
+      <div class="lui-configuration-tabs" role="group" aria-label="Configuration sections">
+        <button type="button" data-config-view="page" aria-pressed="true">Page</button>
+        <button type="button" data-config-view="drawing" aria-pressed="false">Drawing</button>
+        <button type="button" data-config-view="text" aria-pressed="false">Text</button>
+      </div>
+      <div class="lui-page-config-pane">
+        <div class="lui-page-config-grid">
+          <section class="lui-page-config-fields" aria-label="Paper settings">
+            <label for="lui-config-board-name">Canvas name</label>
+            <input id="lui-config-board-name" maxlength="80" autocomplete="off">
+            <div class="lui-canvas-tags"></div>
+            <label for="lui-page-profile">Paper profile</label>
+            <select id="lui-page-profile">
+              <option value="fit">Fit workspace</option><option value="a3">A3</option><option value="a4">A4</option><option value="a5">A5</option>
+              <option value="letter">US Letter</option><option value="legal">US Legal</option><option value="screen">Screen 16:9</option><option value="custom">Custom</option>
+            </select>
+            <div class="lui-page-orientation-field" hidden>
+              <label for="lui-page-orientation">Orientation</label>
+              <select id="lui-page-orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+            </div>
+            <div class="lui-page-size-fields" hidden>
+              <div><label for="lui-page-width">Width (px)</label><input id="lui-page-width" type="number" min="1" step="1" inputmode="numeric"></div>
+              <div><label for="lui-page-height">Height (px)</label><input id="lui-page-height" type="number" min="1" step="1" inputmode="numeric"></div>
+            </div>
+            <label class="lui-option-check lui-page-lock" hidden><input id="lui-lock-ratio" type="checkbox"> Lock aspect ratio</label>
+            <output class="lui-page-ratio"></output>
+            <label for="lui-paper-style">Paper ruling</label>
+            <select id="lui-paper-style"><option value="blank">Blank</option><option value="grid">Grid</option><option value="dots">Dots</option></select>
+          </section>
+          <section class="lui-page-config-fields" aria-label="Background settings">
+            <h3>Background</h3>
+            <div class="lui-page-preview" role="img" aria-label="Paper and background preview">
+              <div class="lui-preview-paper" data-paper="blank"><div class="lui-preview-background"></div><div class="lui-paper-ruling"></div></div>
+            </div>
+            <div class="lui-paper-color-field">
+              <h3 id="lui-paper-color-title">Paper color</h3>
+              <div class="lui-paper-palette" role="group" aria-labelledby="lui-paper-color-title"></div>
+              <div class="lui-paper-color-footer">
+                <div class="lui-current-paper-color"><span aria-hidden="true"></span><output>Theme default</output></div>
+                <button type="button" class="lui-quiet" data-action="more-paper-colors" aria-haspopup="dialog" aria-controls="lui-color-picker">More colors…</button>
+              </div>
+            </div>
+            <div class="lui-background-actions">
+              <button type="button" class="lui-quiet" data-action="import-background"><span class="lui-action-art" data-art="add" aria-hidden="true"></span>Import from Gallery</button>
+              <button type="button" class="lui-quiet" data-action="remove-background" hidden>Remove</button>
+            </div>
+            <input type="file" id="lui-background-picker" accept="image/*" aria-label="Choose a background image" hidden>
+            <div class="lui-background-options" hidden>
+              <label for="lui-background-placement">Placement</label>
+              <select id="lui-background-placement"><option value="cover">Cover and crop</option><option value="fit">Fit whole image</option><option value="stretch">Stretch to fill</option><option value="actual">Original size</option><option value="tile">Tile grid</option></select>
+              <div class="lui-config-field lui-background-tile" hidden><label for="lui-tile-scale">Tile size</label><output for="lui-tile-scale">100%</output><input id="lui-tile-scale" type="range" min="10" max="200" step="5" value="100"></div>
+              <div class="lui-background-anchor" hidden>
+                <span class="lui-anchor-label">Anchor</span><output class="lui-anchor-name">Center</output>
+                <div class="lui-anchor-grid" role="group" aria-label="Background anchor"></div>
+              </div>
+            </div>
+            <p class="lui-error lui-background-error" role="alert" hidden></p>
+          </section>
+        </div>
+        <p class="lui-error lui-page-error" role="alert" hidden></p>
+      </div>
+      <section class="lui-drawing-config-pane" aria-label="Drawing settings" hidden>
+        <label class="lui-option-check lui-pen-only-option"><input id="lui-pen-only" type="checkbox" aria-describedby="lui-pen-only-help" disabled> Draw with pen only</label>
+        <p id="lui-pen-only-help" aria-live="polite"></p>
+        <label class="lui-option-check"><input id="lui-shape-recognition" type="checkbox"> Pattern recognition</label>
+        <div class="lui-recognition-timing" hidden>
+          <div class="lui-config-field"><label for="lui-hold-time">Hold time</label><output for="lui-hold-time">0.8 s</output><input id="lui-hold-time" type="range" min="300" max="2500" step="100" value="800"></div>
+          <p>Hold the tip still after drawing a shape.</p>
+        </div>
+        <output class="lui-recognition-result" hidden></output>
+      </section>
+      <section class="lui-default-text-settings" aria-label="Default text format" hidden>
+        <h3>Default text format</h3>
+        <div class="lui-editor-fields">
+          <div><label for="lui-default-text-font">Font</label><select id="lui-default-text-font"></select></div>
+          <div><label for="lui-default-text-size">Font size</label><input id="lui-default-text-size" type="number" min="1" max="96" step="1"></div>
+          <div><label for="lui-default-text-color">Text color</label><input id="lui-default-text-color" type="color" value="#20202a"></div>
+        </div>
+        <label class="lui-option-check"><input id="lui-default-text-use-pen" type="checkbox"> Use pen color</label>
+        <div class="lui-default-text-options"></div>
+      </section>
+      <div class="lui-dialog-actions"><button type="button" class="lui-quiet" data-action="cancel-board-config">Cancel</button><button type="button" class="lui-primary" data-action="apply-board-config">Apply</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="lui-color-picker" class="lui-dialog lui-color-dialog" aria-labelledby="lui-color-title">
+    <div class="lui-notebook-form">
+      <h2 id="lui-color-title">More paper colors</h2>
+      <div class="lui-color-spectrum" aria-hidden="true"><span class="lui-color-marker"></span></div>
+      <div class="lui-config-field lui-color-hue"><label for="lui-color-hue">Hue</label><input id="lui-color-hue" type="range" min="0" max="359" step="1"></div>
+      <details class="lui-color-sliders">
+        <summary>Saturation and brightness</summary>
+        <div class="lui-config-field"><label for="lui-color-saturation">Saturation</label><input id="lui-color-saturation" type="range" min="0" max="100" step="1"></div>
+        <div class="lui-config-field"><label for="lui-color-brightness">Brightness</label><input id="lui-color-brightness" type="range" min="0" max="100" step="1"></div>
+      </details>
+      <div class="lui-color-value">
+        <label for="lui-color-hex">Hex color</label>
+        <div class="lui-color-hex-row">
+          <span class="lui-custom-color-sample" aria-hidden="true"></span>
+          <input id="lui-color-hex" placeholder="#A1B2C3" autocomplete="off" spellcheck="false" aria-describedby="lui-color-invalid">
+        </div>
+        <p id="lui-color-invalid" class="lui-error" hidden>Enter six hexadecimal digits, such as #A1B2C3.</p>
+      </div>
+      <div class="lui-dialog-actions">
+        <button type="button" class="lui-quiet" data-action="cancel-color">Cancel</button>
+        <button type="button" class="lui-primary" data-action="use-color">Use color</button>
+      </div>
+    </div>
+  </dialog>
+
+  <span class="lui-sr" aria-live="polite"></span>
+</div>
+<script src="panels.js"></script>
+<script src="shell.js"></script>
+<script src="paper.js"></script>
+<script src="page-runtime.js"></script>
+<script src="core-ui.js"></script>
+<script src="previews.js"></script>
+<script src="html-engine.js"></script>
+<script src="paper-dialog.js"></script>
+<script src="mini-apps.js"></script>
+<script src="board-reference.js"></script>
+<script src="board.js"></script>
+<script src="group-store.js"></script>
+<script src="folder-ui.js"></script>
+<script src="catalog.js"></script>
+<script src="canvas-storage.js"></script>
+<script src="canvas-pages.js"></script>
+<script src="image-input.js"></script>
+<script src="canvas.js"></script>
+</body>
+</html>

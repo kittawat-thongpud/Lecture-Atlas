@@ -1,0 +1,7 @@
+<resources>
+    <color name="lecture_chrome">#FFFEFA</color>
+    <style name="LectureTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#67549A</item>
+        <item name="android:windowBackground">@color/lecture_chrome</item>
+    </style>
+</resources>

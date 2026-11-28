@@ -1,0 +1,8 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/lecture_icon_background" />
+    <foreground>
+        <inset android:inset="25%">
+            <bitmap android:src="@drawable/lecture_app_mark" android:gravity="fill" />
+        </inset>
+    </foreground>
+</adaptive-icon>
