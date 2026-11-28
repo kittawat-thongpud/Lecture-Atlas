@@ -65,10 +65,7 @@ class MainActivity : ComponentActivity() {
         val bars = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, barColor)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true)
-        browser = object : WebView(this) {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-                stylus.key(event) || super.dispatchKeyEvent(event)
-        }.apply {
+        browser = WebView(this).apply {
             setBackgroundColor(barColor)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -192,6 +189,12 @@ class MainActivity : ComponentActivity() {
             if (cameraRequest == request) cameraRequest = null
         }
     }
+
+    // The Android framework delivers keys here before focused views and window shortcuts.
+    // ComponentActivity redeclares this public Activity callback with a library restriction.
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        stylus.key(event) || super.dispatchKeyEvent(event)
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
         stylus.motion(event) || super.dispatchGenericMotionEvent(event)

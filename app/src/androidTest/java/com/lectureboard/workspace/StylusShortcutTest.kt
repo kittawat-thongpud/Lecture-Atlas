@@ -37,13 +37,16 @@ class StylusShortcutTest {
                 while (evaluate(condition) != "true" && SystemClock.uptimeMillis() < end) SystemClock.sleep(50)
                 assertTrue(condition, evaluate(condition) == "true")
             }
-            fun press(code: Int) = instrument.runOnMainSync {
+            fun press(code: Int) = scenario.onActivity { activity ->
                 val now = SystemClock.uptimeMillis()
-                web.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
-                web.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
+                activity.window.callback.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
+                activity.window.callback.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
             }
             awaitCondition("document.querySelector('#lecture-app-ui')?.dataset.activeScreen === 'library'")
-            evaluate("document.querySelector('[aria-label=New]')?.click(); document.querySelector('[data-choice=canvas]').click()")
+            awaitCondition("!!document.querySelector('[aria-label=New]:enabled')")
+            evaluate("document.querySelector('[aria-label=New]').click()")
+            awaitCondition("document.querySelector('[aria-label=New]').getAttribute('aria-expanded') === 'true'")
+            evaluate("document.querySelector('[data-choice=canvas]').click()")
             awaitCondition("document.querySelector('#lecture-app-ui').dataset.activeScreen === 'canvas'")
             // The foreground editor announces its input scope over the WebView message port.
             val primary = KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY

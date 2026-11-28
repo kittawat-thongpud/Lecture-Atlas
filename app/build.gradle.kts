@@ -19,7 +19,7 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = 32
+        versionCode = 33
         versionName = providers.gradleProperty("lectureAtlasVersion").get()
     }
 
@@ -30,6 +30,9 @@ android {
     sourceSets.getByName("main").apply {
         assets.srcDir(rootProject.file("web"))
         java.srcDir(if (xiaomiPenSdk == null) "src/standardPen/java" else "src/xiaomiPen/java")
+    }
+    if (xiaomiPenSdk == null) {
+        sourceSets.getByName("androidTest").java.srcDir("src/standardPenAndroidTest/java")
     }
     if (xiaomiPenSdk != null) {
         for (variant in listOf("debug", "release")) {

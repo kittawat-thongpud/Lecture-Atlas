@@ -4,6 +4,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <queries>
+        <package android:name="com.xiaomi.touchservice" />
+    </queries>
     <application
         android:label="Lecture Atlas"
         android:icon="@mipmap/lecture_board"
