@@ -152,7 +152,7 @@
   #lecture-app-ui .lui-tool-properties input[type="range"] { min-height: 32px; }
   #lecture-app-ui .lui-tool-properties select { min-width: 106px; min-height: 36px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; }
   #lecture-app-ui .lui-tool-properties .lui-option-check { margin-top: 10px; }
-  #lecture-app-ui .lui-board-page .lui-board-status { position: absolute; z-index: 2; bottom: 18px; right: 14px; max-width: min(280px, calc(100% - 178px)); padding: 8px 11px; border-radius: 9px; color: var(--brand); background: var(--brand-wash); font-size: 12px; box-shadow: 0 3px 10px var(--shadow); }
+  #lecture-app-ui .lui-board-status { position: absolute; top: calc(100% + 7px); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--chrome); box-shadow: 0 3px 10px var(--shadow); font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; pointer-events: none; }
   #lecture-app-ui .lui-context-menu { position: absolute; z-index: 4; left: 0; top: 0; width: min(215px, calc(100% - 12px)); transform: translate(var(--context-x), var(--context-y)); padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--chrome); box-shadow: 0 12px 29px var(--shadow), 0 4px 12px var(--shadow); }
   #lecture-app-ui .lui-context-menu { max-height: calc(100% - 12px); overflow: auto; }
   #lecture-app-ui .lui-context-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 9px; border-radius: 8px; text-align: left; font-size: 13px; }
@@ -333,15 +333,25 @@
   #lecture-app-ui .lui-dialog.lui-image-edit-dialog { width: min(890px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto; }
   #lecture-app-ui .lui-image-edit-tools { display: flex; flex-wrap: wrap; gap: 4px; }
   #lecture-app-ui .lui-image-edit-tools button[aria-pressed=true] { color: var(--brand); background: var(--brand-wash); }
-  #lecture-app-ui .lui-image-edit-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 12px; }
-  #lecture-app-ui .lui-image-edit-pane { min-width: 0; padding: 14px; border-radius: 12px; background: var(--desk); }
-  #lecture-app-ui .lui-image-edit-pane p { margin-bottom: 12px; color: var(--muted); font-size: 12px; }
-  #lecture-app-ui .lui-image-editor-source { position: relative; margin: 8px auto; touch-action: none; }
-  #lecture-app-ui .lui-image-editor-source img { display: block; width: 100%; height: 100%; user-select: none; pointer-events: none; }
+  #lecture-app-ui .lui-image-edit-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  #lecture-app-ui .lui-image-edit-layout[data-mode="perspective"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #lecture-app-ui .lui-image-edit-pane { min-width: 0; padding: clamp(8px, 1.5vw, 14px); border: 1px solid var(--line); border-radius: 12px; background: var(--desk); }
+  #lecture-app-ui .lui-image-edit-pane p { margin-bottom: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+  #lecture-app-ui .lui-image-stage { display: grid; place-items: center; container-type: size; height: clamp(140px, 42dvh, 360px); margin: 0 7px; }
+  #lecture-app-ui :is(.lui-image-editor-source, .lui-image-output-frame) { position: relative; width: min(100cqw, calc(100cqh * var(--image-ratio))); aspect-ratio: var(--image-ratio); }
+  #lecture-app-ui .lui-image-output-frame { overflow: hidden; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+  #lecture-app-ui .lui-image-editor-source { touch-action: none; }
+  #lecture-app-ui [data-mode="perspective"] .lui-image-editor-source { width: min(calc(100cqw / var(--warp-span)), calc(100cqh * var(--image-ratio) / var(--warp-span))); }
+  #lecture-app-ui [data-mode="perspective"] .lui-image-editor-source::after { content: ''; position: absolute; inset: 0; border: 1px dashed var(--brand); pointer-events: none; }
+  #lecture-app-ui :is(.lui-image-editor-bitmap, .lui-image-editor-result) { display: block; width: 100%; height: 100%; transform-origin: 0 0; pointer-events: none; }
   #lecture-app-ui .lui-image-editor-outline { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; }
-  #lecture-app-ui [data-image-corner] { width: 28px; height: 28px; position: absolute; display: grid; place-items: center; transform: translate(-50%, -50%); padding: 0; border: 0; background: transparent; touch-action: none; cursor: grab; }
+  #lecture-app-ui [data-image-corner] { width: 36px; height: 36px; position: absolute; z-index: 1; display: grid; place-items: center; transform: translate(-50%, -50%); padding: 0; border: 0; background: transparent; touch-action: none; cursor: grab; }
   #lecture-app-ui [data-image-corner]::before { content: ''; width: 13px; height: 13px; border-radius: 50%; background: var(--brand); border: 2px solid white; box-shadow: 0 1px 5px #0008; }
-  #lecture-app-ui .lui-image-editor-result { display: block; max-width: 100%; max-height: 310px; margin: 8px auto; object-fit: contain; }
+  #lecture-app-ui [data-image-corner]:active { cursor: grabbing; }
+  @media (max-width: 500px) {
+    #lecture-app-ui .lui-image-edit-dialog .lui-notebook-form { padding: 14px; }
+    #lecture-app-ui .lui-image-edit-dialog .lui-image-edit-tools button { padding-inline: 7px; }
+  }
 
   @media (max-width: 500px) {
     #lecture-app-ui .lui-page-config-grid { grid-template-columns: minmax(0, 1fr); gap: 13px; }

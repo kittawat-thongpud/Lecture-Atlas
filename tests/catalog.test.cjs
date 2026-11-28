@@ -1176,6 +1176,13 @@ test('Stylus shortcuts follow the active editor, modal and PDF page boundaries',
   await action('toggleEraser'); await pressed('pencil');
   await action('previousBrush'); await pressed('pen');
   await action('slideUp');
+  const feedback = page.locator('.lui-board-status');
+  await page.getByText('Pen · 7 px', {exact:true}).waitFor();
+  const dock = await page.getByRole('group', {name:'Canvas tools'}).boundingBox();
+  const bubble = await feedback.boundingBox();
+  assert.ok(bubble.y >= dock.y + dock.height);
+  assert.ok(Math.abs((bubble.x + bubble.width / 2) - (dock.x + dock.width / 2)) < 1);
+  assert.equal(await feedback.evaluate(node => getComputedStyle(node).pointerEvents), 'none');
   await action('settings');
   const width = page.locator('#lui-tool-width');
   await width.waitFor();

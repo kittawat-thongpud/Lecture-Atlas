@@ -31,6 +31,124 @@ async function canvas(t, options = {}) {
 }
 const action = (page, name) => page.locator('[data-action="' + name + '"]');
 
+test('Crop and Perspective share the cropped image and preserve a fixed output frame', async t => {
+  const page = await canvas(t);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 240; canvas.height = 160;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 60, 160);
+    ctx.fillStyle = '#00aa55'; ctx.fillRect(60, 0, 180, 160);
+    ctx.fillStyle = '#0033ff'; ctx.fillRect(120, 80, 120, 80);
+    return canvas.toDataURL().split(',')[1];
+  });
+  await action(page, 'insert-menu').click();
+  await action(page, 'board-insert-image').click();
+  const picker = page.waitForEvent('filechooser');
+  await action(page, 'image-device').click();
+  await (await picker).setFiles({name: 'bands.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64')});
+  await page.getByText('Image placed', {exact:true}).waitFor();
+  const frame = page.locator('.lui-surface .lui-selection-frame');
+  const edit = async () => {
+    const box = await frame.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {button: 'right'});
+    await action(page, 'context-edit-image').click();
+  };
+  await edit();
+  const result = page.locator('.lui-image-output-frame');
+  const source = page.locator('.lui-image-editor-source');
+  const corner = source.getByRole('button', { name: 'Top left corner' });
+  const select = mode => page.locator('[data-image-mode="' + mode + '"]').click();
+  const drag = async (dx, dy) => {
+    const box = await source.boundingBox(), handle = await corner.boundingBox();
+    const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(x + dx * box.width, y + dy * box.height, {steps: 5});
+    await page.mouse.up();
+  };
+  assert.equal(await result.isVisible(), false);
+  await drag(0.30, 0);
+  await select('perspective');
+  for (const width of [375, 1100]) {
+    await page.setViewportSize({width, height: 780});
+    const left = await result.boundingBox(), right = await source.boundingBox();
+    assert.ok(left.width > 40 && left.x + left.width < right.x);
+    assert.ok(Math.abs((left.y + left.height / 2) - (right.y + right.height / 2)) < 1);
+  }
+  const fixed = await result.boundingBox();
+  const croppedColor = await page.locator('.lui-image-editor-result').evaluate(node =>
+    [...node.getContext('2d').getImageData(4, 4, 1, 1).data]);
+  assert.deepEqual(croppedColor, [0,170,85,255]);
+  const before = await result.screenshot();
+  await drag(0.2, 0.12);
+  assert.deepEqual(await result.boundingBox(), fixed);
+  const warped = await result.screenshot();
+  assert.notDeepEqual(warped, before);
+  const x = await corner.evaluate(node => node.style.left);
+  assert.ok(parseFloat(x) > 15);
+  await action(page, 'rotate-image').click();
+  const rotated = await result.boundingBox();
+  assert.ok(Math.abs(rotated.height / rotated.width - fixed.width / fixed.height) < 0.01);
+  for (let i = 0; i < 3; i++) await action(page, 'rotate-image').click();
+  await select('crop'); assert.equal(await result.isVisible(), false);
+  await select('perspective');
+  assert.equal(await corner.evaluate(node => node.style.left), x);
+  assert.deepEqual(await result.screenshot(), warped);
+  await action(page, 'apply-image-edit').click();
+  await page.getByText('Image updated', {exact:true}).waitFor();
+  await edit();
+  assert.equal(await corner.evaluate(node => node.style.left), x);
+  await action(page, 'reset-image-edit').click();
+  await action(page, 'cancel-image-edit').click();
+  await action(page, 'leave-board').click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('lecture-board-library-v1')).ink[0][1][0].imageAdjustment);
+  assert.ok(saved.crop[0].x > 0.29 && saved.warp[0].x > 0.19);
+  // The committed image keeps the crop dimensions and leaves the pulled-in corner transparent.
+  const rendered = await page.evaluate(async ({png, saved}) => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + png;
+    await image.decode();
+    const bitmap = window.LectureImageAdjustment.render(image, saved);
+    const ctx = bitmap.getContext('2d');
+    return {width: bitmap.width, height: bitmap.height, corner: ctx.getImageData(2,2,1,1).data[3],
+      center: [...ctx.getImageData(bitmap.width >> 1, bitmap.height >> 2, 1,1).data]};
+  }, {png, saved});
+  assert.equal(rendered.width, Math.round(240 * (1 - saved.crop[0].x)));
+  assert.equal(rendered.height, 160);
+  assert.equal(rendered.corner, 0);
+  assert.deepEqual(rendered.center, [0,170,85,255]);
+});
+
+test('existing crop and perspective edits retain their dimensions, color and rotation', async t => {
+  const page = await canvas(t);
+  const edits = await page.evaluate(() => {
+    const adjust = window.LectureImageAdjustment;
+    const image = Object.assign(document.createElement('canvas'), {width: 160, height: 100});
+    const ctx = image.getContext('2d');
+    ctx.fillStyle = '#00aa55'; ctx.fillRect(0, 0, 80, 100);
+    ctx.fillStyle = '#0033ff'; ctx.fillRect(80, 0, 80, 100);
+    return [0, 0.125].map(inset => {
+      const legacy = {turns: 1, quad: [
+        {x: 0.25 + inset, y: 0}, {x: 0.75 - inset, y: 0}, {x: 0.75, y: 1}, {x: 0.25, y: 1}
+      ]};
+      const bitmap = adjust.render(image, legacy);
+      const ctx = bitmap.getContext('2d');
+      return {
+        valid: adjust.valid(legacy) && adjust.valid(adjust.draft(legacy)),
+        width: bitmap.width, height: bitmap.height,
+        top: [...ctx.getImageData(bitmap.width >> 1, 2, 1, 1).data],
+        bottom: [...ctx.getImageData(bitmap.width >> 1, bitmap.height - 3, 1, 1).data]
+      };
+    });
+  });
+  assert.deepEqual(edits.map(edit => [edit.width, edit.height]), [[100,80], [102,60]]);
+  for (const edit of edits) {
+    assert.ok(edit.valid);
+    assert.deepEqual(edit.top, [0,170,85,255]);
+    assert.deepEqual(edit.bottom, [0,51,255,255]);
+  }
+});
+
 test('Canvas keeps insert commands in the dedicated menu at desktop and phone widths', async t => {
   const page = await canvas(t);
   for (const width of [1280, 375]) {

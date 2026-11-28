@@ -221,6 +221,7 @@
       </div>
       <div class="lui-dock-wrap">
         <div class="lui-tool-dock" role="group" aria-label="Canvas tools"></div>
+        <p class="lui-board-status" role="status" hidden></p>
       </div>
       <div class="lui-picker-wrap">
         <button type="button" class="lui-insert-button" data-action="insert-menu" aria-expanded="false" aria-controls="lui-insert-menu">
@@ -262,7 +263,6 @@
         <div class="lui-page-rows"></div>
       </section>
     </div>
-    <p class="lui-board-status" role="status" hidden></p>
     <section id="lui-tool-properties" class="lui-tool-properties" aria-labelledby="lui-tool-properties-title" hidden></section>
     <section class="lui-context-menu" aria-label="Selection actions" hidden>
       <div class="lui-context-options">
@@ -357,20 +357,26 @@
       </div>
       <p class="lui-image-edit-instruction">Drag the corners to frame the image.</p>
       <div class="lui-image-edit-layout">
-        <div class="lui-image-edit-pane">
-          <p>Source</p>
-          <div class="lui-image-editor-source">
-            <img alt="Source image">
-            <canvas class="lui-image-editor-outline" aria-hidden="true"></canvas>
-            <button type="button" data-image-corner="0" aria-label="Top left corner"></button>
-            <button type="button" data-image-corner="1" aria-label="Top right corner"></button>
-            <button type="button" data-image-corner="2" aria-label="Bottom right corner"></button>
-            <button type="button" data-image-corner="3" aria-label="Bottom left corner"></button>
+        <div class="lui-image-edit-pane lui-image-result-pane" hidden>
+          <p>Result</p>
+          <div class="lui-image-stage">
+            <div class="lui-image-output-frame">
+              <canvas class="lui-image-editor-result" aria-label="Edited image preview"></canvas>
+            </div>
           </div>
         </div>
         <div class="lui-image-edit-pane">
-          <p>Result</p>
-          <canvas class="lui-image-editor-result" aria-label="Edited image preview"></canvas>
+          <p class="lui-image-source-label">Original image</p>
+          <div class="lui-image-stage">
+            <div class="lui-image-editor-source">
+              <canvas class="lui-image-editor-bitmap" aria-label="Image being edited"></canvas>
+              <canvas class="lui-image-editor-outline" aria-hidden="true"></canvas>
+              <button type="button" data-image-corner="0" aria-label="Top left corner"></button>
+              <button type="button" data-image-corner="1" aria-label="Top right corner"></button>
+              <button type="button" data-image-corner="2" aria-label="Bottom right corner"></button>
+              <button type="button" data-image-corner="3" aria-label="Bottom left corner"></button>
+            </div>
+          </div>
         </div>
       </div>
       <div class="lui-dialog-actions">
@@ -563,6 +569,7 @@
 <script src="canvas-storage.js"></script>
 <script src="canvas-pages.js"></script>
 <script src="image-input.js"></script>
+<script src="image-adjustment.js"></script>
 <script src="canvas.js"></script>
 </body>
 </html>

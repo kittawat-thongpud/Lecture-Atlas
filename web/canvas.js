@@ -3006,207 +3006,141 @@
   }
 
   const imageViews = new WeakMap();
-  const fullImageQuad = () => [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
-
-  function validImageQuad(quad) {
-    return Array.isArray(quad) && quad.length === 4
-      && quad.every((point) => point && [point.x, point.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1))
-      && quad.every((a, index) => {
-        const b = quad[(index + 1) % 4], c = quad[(index + 2) % 4];
-        return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > .0003;
-      });
-  }
-
-  function validImageAdjustment(edit) {
-    return edit && Number.isInteger(edit.turns) && edit.turns >= 0 && edit.turns <= 3 && validImageQuad(edit.quad);
-  }
-
-  function imageSize(image) {
-    return { width: image.naturalWidth || image.width, height: image.naturalHeight || image.height };
-  }
-
-  function rectangularQuad(quad) {
-    return quad[0].x === quad[3].x && quad[1].x === quad[2].x && quad[0].y === quad[1].y && quad[2].y === quad[3].y;
-  }
-
-  function inversePerspective(image, corners, result, context) {
-    const { width, height } = imageSize(image);
-    const [a, b, c, d] = corners;
-    const dx1 = b.x - c.x, dx2 = d.x - c.x, dx3 = a.x - b.x + c.x - d.x;
-    const dy1 = b.y - c.y, dy2 = d.y - c.y, dy3 = a.y - b.y + c.y - d.y;
-    const det = dx1 * dy2 - dx2 * dy1;
-    const g = (dx3 * dy2 - dx2 * dy3) / det, h = (dx1 * dy3 - dx3 * dy1) / det;
-    const xx = b.x - a.x + g * b.x, xy = d.x - a.x + h * d.x;
-    const yx = b.y - a.y + g * b.y, yy = d.y - a.y + h * d.y;
-    const source = document.createElement('canvas');
-    source.width = width;
-    source.height = height;
-    const srcContext = source.getContext('2d', { willReadFrequently: true });
-    srcContext.drawImage(image, 0, 0);
-    const data = srcContext.getImageData(0, 0, width, height).data;
-    const output = context.createImageData(result.width, result.height);
-    const dst = output.data;
-    for (let y = 0, i = 0; y < result.height; y++) {
-      const v = (y + .5) / result.height;
-      for (let x = 0; x < result.width; x++, i += 4) {
-        const u = (x + .5) / result.width;
-        const w = g * u + h * v + 1;
-        const sx = clamp((xx * u + xy * v + a.x) / w - .5, 0, width - 1);
-        const sy = clamp((yx * u + yy * v + a.y) / w - .5, 0, height - 1);
-        const ix = Math.floor(sx), iy = Math.floor(sy), fx = sx - ix, fy = sy - iy;
-        const p = (iy * width + ix) * 4;
-        const q = p + (ix < width - 1 ? 4 : 0);
-        const row = iy < height - 1 ? width * 4 : 0;
-        const w0 = (1 - fx) * (1 - fy) * data[p + 3], w1 = fx * (1 - fy) * data[q + 3];
-        const w2 = (1 - fx) * fy * data[p + row + 3], w3 = fx * fy * data[q + row + 3];
-        const alpha = w0 + w1 + w2 + w3;
-        if (alpha) {
-          for (let channel = 0; channel < 3; channel++) {
-            dst[i + channel] = (w0 * data[p + channel] + w1 * data[q + channel]
-              + w2 * data[p + row + channel] + w3 * data[q + row + channel]) / alpha;
-          }
-          dst[i + 3] = alpha;
-        }
-      }
-    }
-    context.putImageData(output, 0, 0);
-  }
-
-  function adjustedImage(image, edit, maxEdge = 1200) {
-    const size = imageSize(image);
-    const corners = edit.quad.map(({ x, y }) => ({ x: x * size.width, y: y * size.height }));
-    const [a, b, c, d] = corners;
-    const width = (distance(a, b) + distance(d, c)) / 2;
-    const height = (distance(a, d) + distance(b, c)) / 2;
-    const scale = Math.min(1, maxEdge / Math.max(width, height));
-    const result = document.createElement('canvas');
-    result.width = Math.max(1, Math.round(width * scale));
-    result.height = Math.max(1, Math.round(height * scale));
-    const context = result.getContext('2d');
-    if (rectangularQuad(corners)) context.drawImage(image, a.x, a.y, width, height, 0, 0, result.width, result.height);
-    else inversePerspective(image, corners, result, context);
-    if (!edit.turns) return result;
-    const rotated = document.createElement('canvas');
-    rotated.width = edit.turns % 2 ? result.height : result.width;
-    rotated.height = edit.turns % 2 ? result.width : result.height;
-    const rotateContext = rotated.getContext('2d');
-    rotateContext.translate(rotated.width / 2, rotated.height / 2);
-    rotateContext.rotate(edit.turns * Math.PI / 2);
-    rotateContext.drawImage(result, -result.width / 2, -result.height / 2);
-    return rotated;
-  }
+  const imageAdjust = window.LectureImageAdjustment;
+  const imageSize = imageAdjust.size;
+  const editLayout = find('.lui-image-edit-layout');
+  const editSource = find('.lui-image-editor-source');
+  const editBitmap = find('.lui-image-editor-bitmap');
+  const editOutline = find('.lui-image-editor-outline');
+  const editResult = find('.lui-image-editor-result');
+  editLayout.style.setProperty('--warp-span', String(1 + 2 * imageAdjust.overscan));
 
   function displayImage(item) {
     const original = boardImages.get(item.asset)?.image;
     if (!original || !item.imageAdjustment) return original;
     const edit = item.imageAdjustment;
-    if (!imageViews.has(edit)) imageViews.set(edit, adjustedImage(original, edit));
+    if (!imageViews.has(edit)) imageViews.set(edit, imageAdjust.render(original, edit));
     return imageViews.get(edit);
   }
 
   function openImageEditor(item) {
     const media = boardImages.get(item.asset);
     if (!media?.image) return boardStatus('Image unavailable');
-    const adjustment = item.imageAdjustment || { quad: fullImageQuad(), turns: 0 };
-    imageEdit = { item, media, key: inkKey(), mode: rectangularQuad(adjustment.quad) ? 'crop' : 'perspective',
-      quad: structuredClone(adjustment.quad), turns: adjustment.turns, frame: null };
-    const source = find('.lui-image-editor-source');
-    const { width, height } = imageSize(media.image);
-    source.style.aspectRatio = width + ' / ' + height;
-    source.style.width = 'min(100%, ' + Math.min(420, 310 * width / height) + 'px)';
-    source.querySelector('img').src = media.data;
+    const adjustment = imageAdjust.draft(item.imageAdjustment);
+    imageEdit = { item, media, key: inkKey(), adjustment, mode: imageAdjust.identity(adjustment.warp) ? 'crop' : 'perspective' };
     setPanel(null);
     window.lecturePanels.showDialog(imageEditDialog);
-    renderImageEditor();
+    refreshImageSource();
   }
 
-  function renderImageEditor() {
-    const edit = imageEdit;
-    if (!edit) return;
-    const outline = find('.lui-image-editor-outline');
-    const { width: w, height: h } = imageSize(edit.media.image);
-    outline.width = Math.max(1, Math.round(430 * w / Math.max(w, h)));
-    outline.height = Math.max(1, Math.round(430 * h / Math.max(w, h)));
-    const ctx = outline.getContext('2d');
-    const path = () => {
-      edit.quad.forEach(({ x, y }, i) => {
-        const method = i ? 'lineTo' : 'moveTo';
-        ctx[method](x * outline.width, y * outline.height);
-      });
-      ctx.closePath();
-    };
-    ctx.beginPath();
-    ctx.rect(0, 0, outline.width, outline.height);
-    path();
-    ctx.fillStyle = '#15112592';
-    ctx.fill('evenodd');
-    ctx.beginPath();
-    path();
-    ctx.strokeStyle = '#c9b4ff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    for (const handle of imageEditDialog.querySelectorAll('[data-image-corner]')) {
-      const point = edit.quad[Number(handle.dataset.imageCorner)];
-      handle.style.left = point.x * 100 + '%';
-      handle.style.top = point.y * 100 + '%';
-    }
-    for (const option of imageEditDialog.querySelectorAll('[data-image-mode]')) {
-      option.setAttribute('aria-pressed', String(option.dataset.imageMode === edit.mode));
-    }
-    find('.lui-image-edit-instruction').textContent = edit.mode === 'perspective'
-      ? 'Align each handle with a corner of the document or image.' : 'Drag the corners to frame the image.';
-    if (edit.frame !== null) return;
-    edit.frame = requestAnimationFrame(() => {
-      edit.frame = null;
-      if (imageEdit !== edit || !imageEditDialog.open) return;
-      const preview = adjustedImage(edit.media.image, edit, 420);
-      const result = find('.lui-image-editor-result');
-      result.width = preview.width;
-      result.height = preview.height;
-      result.getContext('2d').drawImage(preview, 0, 0);
-    });
+  function refreshImageSource() {
+    imageEdit.source = imageAdjust.source(imageEdit.media.image, imageEdit.adjustment);
+    changeImageMode(imageEdit.mode);
   }
 
   function changeImageMode(mode) {
     if (!imageEdit) return;
-    imageEdit.mode = mode;
-    if (mode === 'crop' && !rectangularQuad(imageEdit.quad)) {
-      const { left, top, right, bottom } = pointBounds(imageEdit.quad);
-      imageEdit.quad = [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+    const edit = imageEdit;
+    edit.mode = mode;
+    const perspective = mode === 'perspective';
+    const crop = perspective ? edit.adjustment.crop : imageAdjust.unit();
+    const preview = imageAdjust.crop(edit.source, crop, imageAdjust.previewEdge);
+    editLayout.dataset.mode = mode;
+    const sourceSize = imageSize(edit.source);
+    const ratio = (sourceSize.width * (crop[1].x - crop[0].x)) / (sourceSize.height * (crop[3].y - crop[0].y));
+    editLayout.style.setProperty('--image-ratio', String(ratio));
+    find('.lui-image-result-pane').hidden = !perspective;
+    editOutline.hidden = perspective;
+    find('.lui-image-source-label').textContent = perspective ? 'Adjust corners' : 'Crop area';
+    find('.lui-image-edit-instruction').textContent = perspective
+      ? 'Drag the image corners on the right. The frame on the left shows the result.'
+      : 'Drag the corners to crop the image.';
+    for (const option of imageEditDialog.querySelectorAll('[data-image-mode]')) {
+      option.setAttribute('aria-pressed', String(option.dataset.imageMode === mode));
     }
-    renderImageEditor();
+    for (const bitmap of perspective ? [editBitmap, editResult] : [editBitmap]) {
+      bitmap.width = preview.width;
+      bitmap.height = preview.height;
+      bitmap.getContext('2d').drawImage(preview, 0, 0);
+    }
+    if (!perspective) {
+      editBitmap.style.transform = '';
+      editOutline.width = preview.width;
+      editOutline.height = preview.height;
+    }
+    renderImageCorners();
+  }
+
+  function updateImageWarp() {
+    if (imageEdit?.mode !== 'perspective' || !imageEditDialog.open) return;
+    for (const bitmap of [editBitmap, editResult]) {
+      const frame = bitmap.parentElement.getBoundingClientRect();
+      if (frame.width && frame.height) bitmap.style.transform = imageAdjust.cssWarp(imageEdit.adjustment.warp, frame.width, frame.height);
+    }
+  }
+  const imageFrameObserver = new ResizeObserver(updateImageWarp);
+  imageFrameObserver.observe(editSource);
+  imageFrameObserver.observe(editResult.parentElement);
+
+  function renderImageCorners() {
+    const { adjustment, mode } = imageEdit;
+    const quad = mode === 'crop' ? adjustment.crop : adjustment.warp;
+    if (mode === 'crop') {
+      const ctx = editOutline.getContext('2d');
+      const w = editOutline.width, h = editOutline.height;
+      const x = quad[0].x * w, y = quad[0].y * h;
+      const width = (quad[1].x - quad[0].x) * w, height = (quad[3].y - quad[0].y) * h;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#15112592';
+      ctx.fillRect(0, 0, w, h);
+      ctx.clearRect(x, y, width, height);
+      ctx.strokeStyle = '#c9b4ff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, width, height);
+    } else updateImageWarp();
+    for (const handle of editSource.querySelectorAll('[data-image-corner]')) {
+      const point = quad[Number(handle.dataset.imageCorner)];
+      handle.style.left = point.x * 100 + '%';
+      handle.style.top = point.y * 100 + '%';
+    }
   }
 
   function moveImageCorner(index, point) {
-    const edit = imageEdit;
-    if (!edit) return;
+    if (!imageEdit) return;
+    const { adjustment, mode } = imageEdit;
     const { x, y } = point;
-    let quad;
-    if (edit.mode === 'crop') {
-      const opposite = edit.quad[(index + 2) % 4];
+    if (mode === 'crop') {
+      const opposite = adjustment.crop[(index + 2) % 4];
       const leftSide = index === 0 || index === 3;
       const topSide = index < 2;
-      const left = leftSide ? clamp(x, 0, opposite.x - .025) : opposite.x;
-      const right = leftSide ? opposite.x : clamp(x, opposite.x + .025, 1);
-      const top = topSide ? clamp(y, 0, opposite.y - .025) : opposite.y;
-      const bottom = topSide ? opposite.y : clamp(y, opposite.y + .025, 1);
-      quad = [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
-    } else quad = edit.quad.map((p, i) => i === index ? { x: clamp(x, 0, 1), y: clamp(y, 0, 1) } : p);
-    if (!validImageQuad(quad)) return;
-    edit.quad = quad;
-    renderImageEditor();
+      const minSide = 0.025;
+      const left = leftSide ? clamp(x, 0, opposite.x - minSide) : opposite.x;
+      const right = leftSide ? opposite.x : clamp(x, opposite.x + minSide, 1);
+      const top = topSide ? clamp(y, 0, opposite.y - minSide) : opposite.y;
+      const bottom = topSide ? opposite.y : clamp(y, opposite.y + minSide, 1);
+      adjustment.crop = [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+    } else {
+      const margin = imageAdjust.overscan;
+      const corner = { x: clamp(x, -margin, 1 + margin), y: clamp(y, -margin, 1 + margin) };
+      const warp = adjustment.warp.map((p, i) => i === index ? corner : p);
+      if (!imageAdjust.validQuad(warp, margin)) return;
+      adjustment.warp = warp;
+    }
+    renderImageCorners();
   }
 
   function applyImageEdit() {
-    if (!imageEdit || !validImageAdjustment(imageEdit)) return;
-    const { item, media, key, quad, turns } = imageEdit;
-    const adjustment = { quad, turns };
-    const result = adjustedImage(media.image, adjustment);
+    if (!imageEdit || !imageAdjust.valid(imageEdit.adjustment)) return;
+    const { item, media, key, adjustment } = imageEdit;
+    const result = imageAdjust.render(media.image, adjustment);
     imageViews.set(adjustment, result);
-    const box = pointBounds(item.points.map(pixels));
-    const at = boxCenter(box);
-    const scale = Math.max(box.width, box.height) / Math.max(result.width, result.height);
-    const points = itemBox({ ...normalized(at), centered: true }, result.width * scale, result.height * scale);
+    const previous = imageSize(displayImage(item));
+    let points = item.points;
+    if (previous.width * result.height !== previous.height * result.width) {
+      const box = pointBounds(item.points.map(pixels));
+      const scale = Math.max(box.width, box.height) / Math.max(result.width, result.height);
+      points = itemBox({ ...normalized(boxCenter(box)), centered: true }, result.width * scale, result.height * scale);
+    }
     replaceCanvasItems(key, new Map([[item, { ...item, imageAdjustment: adjustment, points }]]));
     imageEditDialog.close();
     boardStatus('Image updated');
@@ -4617,7 +4551,7 @@
         return points.length ? [{ width: mask.width, points }] : [];
       });
       return [{ ...data, points, ...(masks.length && { erasures: masks }),
-        ...(stroke.object === 'image' && validImageAdjustment(imageAdjustment) && { imageAdjustment }) }];
+        ...(stroke.object === 'image' && imageAdjust.valid(imageAdjustment) && { imageAdjustment }) }];
     });
   }
 
@@ -4872,12 +4806,13 @@
     pagePicker.focus({ preventScroll: true });
   });
 
-  function boardStatus(message) {
+  const brushSizeFeedbackMs = 1400;
+  function boardStatus(message, duration = 5000) {
     const status = find('.lui-board-status');
     status.textContent = message;
     status.hidden = false;
     clearTimeout(statusTimer);
-    statusTimer = setTimeout(() => { status.hidden = true; }, 5000);
+    statusTimer = setTimeout(() => { status.hidden = true; }, duration);
   }
 
   function openBoardRename() {
@@ -5103,7 +5038,7 @@
     if (width === brush.width) return;
     brush.width = width;
     renderInkCursor();
-    boardStatus(brush.label + ' · ' + width);
+    boardStatus(brush.label + ' · ' + width + ' px', brushSizeFeedbackMs);
     queuePreferenceSave();
   });
 
@@ -5230,13 +5165,15 @@
     if (action === 'context-create-image') createImageFromSelection();
     if (button.dataset.imageMode) changeImageMode(button.dataset.imageMode);
     if (imageEdit && action === 'rotate-image') {
-      imageEdit.turns = (imageEdit.turns + 1) % 4;
-      renderImageEditor();
+      const edit = imageEdit.adjustment;
+      edit.turns = (edit.turns + 1) % 4;
+      edit.crop = imageAdjust.rotateQuad(edit.crop);
+      edit.warp = imageAdjust.rotateQuad(edit.warp);
+      refreshImageSource();
     }
     if (imageEdit && action === 'reset-image-edit') {
-      imageEdit.quad = fullImageQuad();
-      imageEdit.turns = 0;
-      renderImageEditor();
+      imageEdit.adjustment = imageAdjust.draft();
+      refreshImageSource();
     }
     if (action === 'apply-image-edit') applyImageEdit();
     if (action === 'cancel-image-edit') imageEditDialog.close();
@@ -5442,26 +5379,33 @@
   });
   imageEditDialog.addEventListener('close', () => {
     if (imageEditDialog.open) return;
-    if (imageEdit?.frame !== null && imageEdit) cancelAnimationFrame(imageEdit.frame);
-    find('.lui-image-editor-source img').removeAttribute('src');
+    for (const canvas of [editBitmap, editOutline, editResult]) canvas.width = 1;
     imageEdit = null;
   });
   for (const handle of imageEditDialog.querySelectorAll('[data-image-corner]')) {
     const index = Number(handle.dataset.imageCorner);
-    handle.addEventListener('pointerdown', (event) => {
-      if (!event.isPrimary || event.button !== 0) return;
+    const corner = () => imageEdit.adjustment[imageEdit.mode === 'crop' ? 'crop' : 'warp'][index];
+    let grab;
+    handle.addEventListener('pointerdown', event => {
+      if (!imageEdit || !event.isPrimary || event.button !== 0) return;
+      grab = { ...corner(), clientX: event.clientX, clientY: event.clientY, frame: editSource.getBoundingClientRect() };
       handle.setPointerCapture(event.pointerId);
     });
-    handle.addEventListener('pointermove', (event) => {
-      if (!handle.hasPointerCapture(event.pointerId)) return;
-      const rect = handle.parentElement.getBoundingClientRect();
-      moveImageCorner(index, { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height });
-    });
+    const drag = event => {
+      if (!grab || !imageEdit || !handle.hasPointerCapture(event.pointerId)) return;
+      moveImageCorner(index, {
+        x: grab.x + (event.clientX - grab.clientX) / grab.frame.width,
+        y: grab.y + (event.clientY - grab.clientY) / grab.frame.height
+      });
+    };
+    handle.addEventListener('pointermove', drag);
+    handle.addEventListener('pointerup', drag);
+    handle.addEventListener('lostpointercapture', () => { grab = null; });
     handle.addEventListener('keydown', (event) => {
       const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
       if (!delta || !imageEdit) return;
       event.preventDefault();
-      const { x, y } = imageEdit.quad[index];
+      const { x, y } = corner();
       const step = event.shiftKey ? .04 : .01;
       moveImageCorner(index, { x: x + delta[0] * step, y: y + delta[1] * step });
     });
