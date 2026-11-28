@@ -413,6 +413,56 @@ test('custom accent accepts a picked or typed color and preserves the last confi
   assert.equal(await hex.inputValue(), '#000000');
 });
 
+test('Canvas saves ink before preview encoding and recovers the latest gallery copy after reload', async t => {
+  const page = await workspace(t, { width: 1000, height: 720 });
+  await button(page, 'New').click();
+  await button(page, 'New Canvas').click();
+  await page.locator('.lui-ink').waitFor();
+  await page.evaluate(() => {
+    window.heldPreviews = [];
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (...args) {
+      window.heldPreviews.push(() => encode.apply(this, args));
+    };
+  });
+  for (const [i, y] of [350, 500].entries()) {
+    if (i) await page.locator('.lc-doc-open').click();
+    await page.mouse.move(250, y);
+    await page.mouse.down();
+    await page.mouse.move(750, y, {steps: 8});
+    await page.mouse.up();
+    await page.locator('[data-action="leave-board"]').click();
+    await page.getByRole('heading', {name:'Library', exact:true}).waitFor();
+    await page.waitForFunction(n => window.heldPreviews.length === n, i + 1);
+    assert.equal(await page.evaluate(async () => (await window.lectureCanvasStorage.read()).ink[0][1].length), i + 1);
+  }
+  // Lose both unfinished encodes. The persisted revision must recreate both strokes on demand.
+  await page.reload();
+  const preview = page.locator('.lc-doc-open img.lc-thumbnail');
+  await preview.waitFor();
+  const rows = await preview.evaluate(async img => {
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 1000; canvas.height = 720;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, 1000, 720);
+    const pixels = ctx.getImageData(499, 0, 1, 720).data;
+    return [350,500].map(y => [-2,-1,0,1,2].some(dy =>
+      Math.abs(pixels[4 * (y + dy)] - pixels[0]) > 60));
+  });
+  assert.deepEqual(rows, [true, true]);
+  await page.reload();
+  await page.locator('.lc-doc-open img.lc-thumbnail').waitFor();
+  const encodedAgain = await page.evaluate(async () => {
+    let calls = 0;
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (...args) { calls++; return encode.apply(this, args); };
+    await window.lectureCanvas.catalog()[0].preview();
+    return calls;
+  });
+  assert.equal(encodedAgain, 0);
+});
+
 test('legacy ink and Board references render at gallery and enlarged sizes', async t => {
   const page = await workspace(t, { width: 1100, height: 760 }, '/group-store.js');
   await page.evaluate(() => {

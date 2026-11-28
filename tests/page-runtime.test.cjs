@@ -165,7 +165,12 @@ test('pages belong to one Canvas, insert after the current page and reopen with 
   assert.equal(ink.get('book/1').length, 1);
   assert.equal(ink.get('book/1/pages/' + first.extraPages[0].id).length, 0);
   assert.equal(ink.get('book/1/pages/' + first.extraPages[1].id).length, 1);
-  assert.notEqual(first.thumbnail, first.extraPages[1].thumbnail);
+  const [cover, last] = await page.evaluate(async () => {
+    const [doc] = window.lectureCanvas.catalog();
+    return Promise.all([doc.pagePreview(1), doc.pagePreview(3)]);
+  });
+  assert(cover && last);
+  assert.notEqual(cover, last);
 });
 test('continuous Canvas shows adjacent sheets, edits either visible page, and remembers its view', async t => {
   const page = await workspace(t);
@@ -270,6 +275,7 @@ test('deleting a Canvas page preserves the cover reference, surviving ink, and a
   await button(page,'Pages, page 3 of 3').click();
   const snapshot = await page.evaluate(() => window.lectureCanvasStorage.read());
   const retained = snapshot.notebooks[0].details[1].extraPages[0];
+  const retainedPreview = await page.evaluate(() => window.lectureCanvas.catalog()[0].pagePreview(2));
   const confirm = page.getByRole('dialog');
   await button(page,'Delete page 1').click();
   await confirm.getByRole('button',{name:'Cancel'}).click();
@@ -288,7 +294,8 @@ test('deleting a Canvas page preserves the cover reference, surviving ink, and a
     return {id:doc.id, image:await doc.preview()};
   });
   assert.equal(cover.id,id);
-  assert.equal(cover.image,retained.thumbnail);
+  assert(retainedPreview);
+  assert.equal(cover.image,retainedPreview);
   await button(page,'Pages, page 1 of 1').click();
   await button(page,'Delete page 1').click();
   await confirm.getByText(/last page/).waitFor();
@@ -749,8 +756,8 @@ test('an autosaved Canvas keeps its preview when panning, leaving and browsing t
   await create(page, 'New Canvas');
   await page.evaluate(() => {
     window.previewRenders = 0;
-    const encode = HTMLCanvasElement.prototype.toDataURL;
-    HTMLCanvasElement.prototype.toDataURL = function(...args) {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function(...args) {
       if (!this.isConnected) window.previewRenders++;
       return encode.apply(this,args);
     };

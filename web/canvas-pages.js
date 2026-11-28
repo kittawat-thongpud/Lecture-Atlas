@@ -36,7 +36,7 @@ class CanvasPages {
     if (index === 0) {
       this.document.firstPage = pages[0];
       if (page === this.document) {
-        for (const field of ['paper', 'paperColor', 'page', 'background', 'thumbnail', 'thumbnailRevision', 'previewVersion']) delete this.document[field];
+        for (const field of ['paper', 'paperColor', 'page', 'background', 'thumbnail', 'thumbnailRevision', 'previewVersion', 'previewSize']) delete this.document[field];
       }
     }
     this.document.extraPages = pages.slice(1);

@@ -703,15 +703,35 @@
   }
 
   const layerFor = (stroke) => stroke.tool === 'marker' ? highlightInk : ink;
+  // Includes the diagonal radius of the widest tilted pencil stamp.
+  const inkNibPadding = 2.25;
 
   function mergeWetInk(stroke, layer = layerFor(stroke), scratch = wetInk, size = canvasSize) {
+    // Scratch and destination share the viewport transform. Only composite pixels
+    // the stroke could cover, including a tilted pencil nib and antialiasing.
+    const canvas = scratch.canvas;
+    let x = 0, y = 0, right = canvas.width, bottom = canvas.height;
+    if (!stroke.object && stroke.points.length) {
+      const bounds = pointBounds(stroke.points);
+      const transform = scratch.getTransform();
+      const pad = stroke.width * inkNibPadding;
+      x = Math.max(0, Math.floor((bounds.left * size.width - pad) * transform.a + transform.e) - 2);
+      y = Math.max(0, Math.floor((bounds.top * size.height - pad) * transform.d + transform.f) - 2);
+      right = Math.min(right, Math.ceil((bounds.right * size.width + pad) * transform.a + transform.e) + 2);
+      bottom = Math.min(bottom, Math.ceil((bounds.bottom * size.height + pad) * transform.d + transform.f) + 2);
+    }
+    const width = right - x, height = bottom - y;
+    if (width <= 0 || height <= 0) return;
     layer.save();
     layer.resetTransform();
     layer.globalCompositeOperation = 'source-over';
     layer.globalAlpha = stroke.opacity / 100;
-    layer.drawImage(scratch.canvas, 0, 0);
+    layer.drawImage(canvas, x, y, width, height, x, y, width, height);
     layer.restore();
-    scratch.clearRect(0, 0, size.width, size.height);
+    scratch.save();
+    scratch.resetTransform();
+    scratch.clearRect(x, y, width, height);
+    scratch.restore();
   }
 
   function pointBounds(points) {
@@ -1207,6 +1227,7 @@
       drawing.removeAttribute('style');
       image.onload = () => {
         entry.image = image;
+        retainedInk = null;
         if (screen === 'canvas' && !equationRedrawFrame) {
           equationRedrawFrame = requestAnimationFrame(() => {
             equationRedrawFrame = 0;
@@ -1440,12 +1461,25 @@
     renderSelectionTools();
   }
 
-  function replayInk(entries, size, dark, scratch, destination, skip) {
+  function replayInk(entries, size, dark, scratch, destination, region, skip) {
     const cuts = subsequentErasures(entries, entries, size);
+    const clipped = region.width < size.width || region.height < size.height;
     for (const stroke of entries) {
       if (stroke.tool === 'erase' || stroke.tool === 'lasso' || skip?.(stroke)) continue;
-      paintStroke(stroke, scratch, cuts.get(stroke), size, dark);
-      mergeWetInk(stroke, destination(stroke), scratch, size);
+      if (clipped && !stroke.object) {
+        const bounds = pointBounds(stroke.points);
+        const pad = stroke.width * inkNibPadding + Math.max(region.width / region.pixelWidth, region.height / region.pixelHeight);
+        if (bounds.right * size.width < region.left - pad || bounds.left * size.width > region.left + region.width + pad ||
+            bounds.bottom * size.height < region.top - pad || bounds.top * size.height > region.top + region.height + pad) continue;
+      }
+      const layer = destination(stroke);
+      const masks = cuts.get(stroke);
+      if (stroke.opacity === 100 && !stroke.erasures?.length && !masks?.length) {
+        paintStroke(stroke, layer, undefined, size, dark);
+      } else {
+        paintStroke(stroke, scratch, masks, size, dark);
+        mergeWetInk(stroke, layer, scratch, size);
+      }
     }
   }
 
@@ -1473,11 +1507,11 @@
         layers.set(type, context);
       }
       return layers.get(type);
-    });
+    }, region);
     return true;
   }
 
-  let rasterKey, rasterFrame;
+  let rasterKey, rasterFrame, retainedInk;
   function refreshInkViewport() {
     if (rasterFrame != null || screen !== 'canvas') return;
     rasterFrame = requestAnimationFrame(() => {
@@ -1489,6 +1523,7 @@
     });
   }
   function redrawInk(region = InkViewport.measure(world, surface)) {
+    retainedInk = null;
     const width = world.clientWidth, height = world.clientHeight;
     if (!width || !height) return;
     canvasSize = { width, height };
@@ -1500,7 +1535,7 @@
     const arrowParts = activeStroke?.hold?.arrowParts;
     const replacements = canvasPropertyEdit?.key === inkKey() && canvasPropertyEdit.replacements;
     const entries = applyEraserChanges(transformedHistory(edit || (replacements && canvasPropertyEdit), history()), eraser);
-    replayInk(entries, canvasSize, darkPaper, wetInk, layerFor,
+    replayInk(entries, canvasSize, darkPaper, wetInk, layerFor, region,
       stroke => arrowParts?.includes(stroke) || stroke === inlineTextEdit?.item);
     if (activeStroke && !eraser) paintStrokePreview(activeStroke);
     else if (tool === 'lasso' && !inlineTextEdit) paintSelection();
@@ -3352,7 +3387,7 @@
       background: { asset, width, height, placement: 'stretch' },
       thumbnailRevision: previewRevision, previewVersion: crypto.randomUUID()
     };
-    details.thumbnail = canvasPreview(details, [], details.page, raster);
+    details.thumbnail = await canvasPreview(details, [], details.page, raster);
     const data = raster.toDataURL('image/webp', .95);
     // Keep the compressed image for the sheet and release the large drawing buffer between pages.
     raster.width = raster.height = 0;
@@ -4379,8 +4414,9 @@
     if (event.pointerType !== 'mouse' || lastInkPointer?.pointerType !== 'pen') hideInkCursor();
   });
   const boardSizeObserver = new ResizeObserver(() => {
+    if (screen !== 'canvas') return;
     renderView();
-    redrawInk();
+    refreshInkViewport();
     if (openPanel === 'context') positionContextMenu();
     if (openPanel === 'tool') positionToolProperties();
     if (boardConfigDialog.open) window.lecturePaperDialog.refresh();
@@ -4425,7 +4461,7 @@
     }
     for (const point of points) { point.x *= sx; point.y *= sy; }
   }
-  function renderBoard(previousPaperSize) {
+  function renderBoard(previousPaperSize, reopening = false) {
     finishInk();
     finishSelectionTransform(false);
     setBoardSelection([]);
@@ -4436,7 +4472,16 @@
     renderView();
     if (deck.continuous) alignStackPage();
     if (previousPaperSize) retainInkPositions(previousPaperSize);
-    redrawInk();
+    const region = InkViewport.measure(world, surface);
+    // The editor keeps its bitmap layers while Library or Board is in front.
+    // Reopen that exact page in place only when its paper, content and camera still match.
+    if (reopening && retainedInk && region && retainedInk.key === region.key &&
+        retainedInk.page === deck.current && retainedInk.entries === boardInk.get(inkKey()) &&
+        retainedInk.version === deck.current.previewVersion && retainedInk.dark === darkPaper) {
+      paintSelection();
+      updateHistoryButtons();
+      retainedInk = null;
+    } else redrawInk(region);
   }
 
   function updatePageCounter() {
@@ -4477,7 +4522,7 @@
     hideRecognitionHold();
     screen = next;
     setPanel(null);
-    if (next === 'canvas') renderBoard();
+    if (next === 'canvas') renderBoard(undefined, true);
     if (next === 'canvas') live.textContent = deck.document.name;
     refreshIcons();
   }
@@ -4485,7 +4530,14 @@
   // Existing notebooks use this coordinate unit. Fractional units retain detail on large sheets.
   const inkCoordinateUnit = 4096;
   function encodePoints(points) {
-    return points.flatMap(({ x, y, pressure }) => [x * inkCoordinateUnit, y * inkCoordinateUnit, Math.round(pressure * 255)]);
+    const samples = new Array(points.length * 3);
+    let index = 0;
+    for (const {x, y, pressure} of points) {
+      samples[index++] = x * inkCoordinateUnit;
+      samples[index++] = y * inkCoordinateUnit;
+      samples[index++] = Math.round(pressure * 255);
+    }
+    return samples;
   }
 
   function decodePoints(samples) {
@@ -4616,6 +4668,7 @@
       const ready = new Promise(resolve => { image.addEventListener('load', resolve, { once: true }); image.addEventListener('error', resolve, { once: true }); });
       boardImages.set(id, { image: null, data, ready });
       image.onload = () => {
+        retainedInk = null;
         boardImages.set(id, { image, data });
         if (screen === 'canvas') {
           renderPaper();
@@ -4788,7 +4841,7 @@
     setPanel(null);
     renderBoard();
     const id = deck.documentId;
-    const saved = deck.current === deck.first && !deck.first.thumbnail
+    const saved = deck.current === deck.first && !deck.first.thumbnail && !deck.first.previewSize
       ? persistCanvasPage(id, deck.current, inkKey(), { width: world.clientWidth, height: world.clientHeight })
       : saveNotebooks();
     saved.then(result => {
@@ -5467,18 +5520,23 @@
   window.addEventListener('openai:set_globals', (event) => restoreNotebooks(event.detail?.globals?.widgetState));
   const previewLongEdge = 1024;
   const previewRevision = 3;
+  const previewSliceMs = 8;
   const dirtyCanvases = new Set();
-  function canvasPreview(details, entries, size, image = boardImages.get(details.background?.asset)?.image) {
+  function markPreviewRevision(details, size) {
+    details.previewSize = {width: size.width, height: size.height, scheme: document.documentElement.dataset.scheme};
+    details.previewVersion = crypto.randomUUID();
+  }
+  async function canvasPreview(details, entries, size, image = boardImages.get(details.background?.asset)?.image) {
     const { width, height } = size;
     const scale = previewLongEdge / Math.max(width, height);
     const thumbnail = document.createElement('canvas');
     thumbnail.width = Math.max(1, Math.round(width * scale));
     thumbnail.height = Math.max(1, Math.round(height * scale));
-    const ctx = thumbnail.getContext('2d');
+    const ctx = thumbnail.getContext('2d', {willReadFrequently: true});
     ctx.scale(thumbnail.width / width, thumbnail.height / height);
     ctx.imageSmoothingQuality = 'high';
     const paper = validHexColor(details.paperColor);
-    const dark = paper ? isDarkColor(paper) : document.documentElement.dataset.scheme === 'dark';
+    const dark = paper ? isDarkColor(paper) : (size.scheme || document.documentElement.dataset.scheme) === 'dark';
     ctx.fillStyle = paper || (dark ? '#272632' : '#ffffff');
     ctx.fillRect(0, 0, width, height);
     const bg = details.background;
@@ -5518,11 +5576,17 @@
     }
     const layer = document.createElement('canvas');
     layer.width = thumbnail.width; layer.height = thumbnail.height;
-    const layerContext = layer.getContext('2d');
+    const layerContext = layer.getContext('2d', {willReadFrequently: true});
     layerContext.scale(thumbnail.width / width, thumbnail.height / height);
     const cuts = subsequentErasures(entries, entries, size);
     const ordered = [...entries.filter(s => s.tool === 'marker'), ...entries.filter(s => s.tool !== 'marker')];
+    let sliceStart = performance.now();
     for (const stroke of ordered) {
+      if (performance.now() - sliceStart >= previewSliceMs) {
+        if (globalThis.scheduler?.yield) await scheduler.yield();
+        else await new Promise(resolve => setTimeout(resolve));
+        sliceStart = performance.now();
+      }
       if (stroke.tool === 'erase' || stroke.tool === 'lasso' || !stroke.points.length) continue;
       const masks = [...(stroke.erasures || []), ...(cuts.get(stroke) || [])];
       const isolated = masks.length || stroke.opacity !== 100;
@@ -5544,10 +5608,28 @@
       }
     }
     const photo = image || entries.some(item => item.object === 'image');
-    return thumbnail.toDataURL(photo ? 'image/webp' : 'image/png', .95);
+    const blob = await new Promise((resolve, reject) => thumbnail.toBlob(
+      value => value ? resolve(value) : reject(new Error('Canvas preview encoding failed')),
+      photo ? 'image/webp' : 'image/png', .95));
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
   }
   async function savedPreview(details, id) {
     if (!details) details = {};
+    if (details.previewSize) {
+      const {previewSize, previewVersion, paper, paperColor, page, background} = details;
+      const encoded = savedBoardInk.get(id) || [];
+      // Read the committed snapshot, even when the editor has already started the next stroke.
+      return window.lecturePreviews.copy('canvas-page/' + id, previewVersion, async () => {
+        const entries = decodeStrokes(encoded);
+        await Promise.all([background?.asset, ...entries.map(s => s.asset)].filter(Boolean).map(key => boardImages.get(key)?.ready));
+        return canvasPreview({paper, paperColor, page, background}, entries, previewSize);
+      });
+    }
     if (details.thumbnailRevision === previewRevision && details.thumbnail) return details.thumbnail;
     const entries = boardInk.get(id) || [];
     if (!entries.length && !details.background) return details.thumbnail;
@@ -5579,6 +5661,7 @@
   }
   let canvasSaveTimer;
   function queueCanvasSave(key) {
+    retainedInk = null;
     if (isDraft() || key !== inkKey()) return;
     dirtyCanvases.add(key);
     clearTimeout(canvasSaveTimer);
@@ -5601,14 +5684,21 @@
     const entries = boardInk.get(id) || [];
     savedBoardInk.set(id, encodeStrokes(entries));
     if (size.width && size.height) {
-      details.thumbnail = canvasPreview(details, entries, size);
-      details.thumbnailRevision = previewRevision;
-      details.previewVersion = crypto.randomUUID();
+      markPreviewRevision(details, size);
       if (deck.continuous) pageStack.refresh(details);
     }
+    const version = details.previewVersion;
     return saveNotebooks().then(result => {
-      if (result.persisted) window.lecturePreviews.committed({kind: 'canvas', id: documentId});
-      else if (!deletedPages.has(details)) dirtyCanvases.add(id);
+      if (deletedPages.has(details) || details.previewVersion !== version) return result;
+      if (result.persisted) {
+        window.lecturePreviews.schedule('canvas-page/' + id, async current => {
+          if (!current() || deletedPages.has(details) || details.previewVersion !== version) return;
+          await savedPreview(details, id);
+          if (current() && !deletedPages.has(details) && details.previewVersion === version) {
+            window.lecturePreviews.committed({kind: 'canvas', id: documentId});
+          }
+        });
+      } else dirtyCanvases.add(id);
       return result;
     });
   }
@@ -5618,6 +5708,10 @@
   function leaveCanvas() {
     persistVisibleCanvas();
     flushPreferenceSave();
+    if (!selectionTransform && !canvasPropertyEdit && !inlineTextEdit && rasterKey) {
+      retainedInk = {key: rasterKey, page: deck.current, entries: boardInk.get(inkKey()),
+        version: deck.current.previewVersion, dark: darkPaper};
+    }
   }
 
   function canvasRecord(notebook, index, number) {
@@ -5655,9 +5749,7 @@
       const name = 'Untitled canvas';
       const notebook = makeNotebook('notebook-' + crypto.randomUUID(), name);
       const details = { name, paper: 'blank', createdAt: Date.now() };
-      const initialPage = paperResolution(null, root.clientWidth, root.clientHeight);
-      details.thumbnail = canvasPreview(details, [], initialPage);
-      details.thumbnailRevision = previewRevision;
+      markPreviewRevision(details, paperResolution(null, root.clientWidth, root.clientHeight));
       notebook.details = { 1: details };
       if (folderId) await window.lectureGroups.assign('canvas', notebook.id + '/1', folderId);
       notebooks.push(notebook);

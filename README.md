@@ -51,7 +51,7 @@ When a prior native SQLite Library has documents, the installed app offers **Pre
 
 Paper geometry and rendering live in `paper.js`. The shared dialog accepts the page details, an apply callback and optional editor-specific tabs or image storage. The HTML runtime owns frame creation and the distinction between passive previews and interactive documents.
 
-Canvas marks content dirty on edits and captures its preview on save. Note and HTML save their preview with their content in one transaction. A PDF import queues a first-page thumbnail. Board indexes source IDs and queues a preview when its layout or a referenced document changes. Related updates coalesce per Board. A snapshot identifies both the layout revision and its source revisions. Gallery tiles and enlarged previews read the same saved copy. Older documents and interrupted preview jobs are prepared on the first cache miss.
+Canvas saves ink and a preview revision together. A background task renders that revision in short slices and encodes its thumbnail asynchronously. The Library, page picker and Board references share the saved copy. An interrupted preview is rebuilt from the committed ink when needed. Note and HTML save their preview with their content in one transaction. A PDF import queues a first-page thumbnail. Board indexes source IDs and queues a preview when its layout or a referenced document changes. Related updates coalesce per Board. A snapshot identifies both the layout revision and its source revisions.
 
 ## Build and verify
 
