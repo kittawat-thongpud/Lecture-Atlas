@@ -75,6 +75,7 @@
   #lecture-app-ui [data-art] { display: inline-grid; place-items: center; flex: none; }
   #lecture-app-ui [data-art]::before { content: ''; width: var(--art-size, 22px); aspect-ratio: 1; background: var(--art-image, var(--lui-art)) var(--art-x, 0%) var(--art-y, 0%) / var(--art-scale, 500%) var(--art-scale, 500%) no-repeat; }
   #lecture-app-ui .lui-action-art { --art-image: var(--lui-action-art); --art-scale: 400%; }
+  #lecture-app-ui [data-art="handwriting-to-text"] { --art-image: url("assets/handwriting-to-text.webp"); --art-scale: 100%; }
   #lecture-app-ui :is([data-art="rotate"], [data-art="scan"], [data-art="equation"], [data-art="back"]) { --art-y: 33.333333%; }
   #lecture-app-ui :is([data-art="more"], [data-art="add"], [data-art="zoom-in"], [data-art="zoom-out"]) { --art-y: 66.666667%; }
   #lecture-app-ui :is([data-art="next"], [data-art="down"], [data-art="done"], [data-art="dismiss"]) { --art-y: 100.000000%; }

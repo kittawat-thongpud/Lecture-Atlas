@@ -38,7 +38,17 @@ test('PaddleOCR reads selected ink locally, remembers the language and replaces 
   const dialog = page.getByRole('dialog', {name:'Convert to Text'});
   const open = async () => {
     await page.mouse.click(420,367,{button:'right'});
-    await button(page,'Convert to Text').click();
+    const convert = button(page,'Convert to Text');
+    const artwork = await convert.locator('[data-art]').evaluate(async icon => {
+      const style = getComputedStyle(icon, '::before');
+      const image = new Image();
+      image.src = style.backgroundImage.match(/^url\("(.*)"\)$/)[1];
+      await image.decode();
+      return {path:new URL(image.src).pathname, size:style.backgroundSize};
+    });
+    assert(artwork.path.endsWith('/assets/handwriting-to-text.webp'));
+    assert.equal(artwork.size, '100% 100%');
+    await convert.click();
   };
   const finished = () => page.waitForFunction(() => {
     const output = document.querySelector('#lui-handwriting-result');
