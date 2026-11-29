@@ -172,7 +172,8 @@
   #lecture-app-ui .lui-transform-options .lui-transform-apply { justify-content: center; background: var(--brand); color: var(--on-brand); margin-top: 5px; }
   #lecture-app-ui .lui-transform-options .lui-transform-apply:hover:not(:disabled) { background: var(--brand); color: var(--on-brand); filter: brightness(1.1); }
   #lecture-app-ui .lui-equation-hint { color: var(--muted); font-size: 13px; }
-  #lecture-app-ui .lui-equation-dialog { width: min(540px, calc(100% - 26px)); max-height: calc(100% - 24px); overflow: auto; }
+  #lecture-app-ui :is(.lui-equation-dialog, .lui-handwriting-dialog) { width: min(540px, calc(100% - 26px)); max-height: calc(100% - 24px); overflow: auto; }
+  #lui-handwriting-result { box-sizing: border-box; width: 100%; resize: vertical; min-height: 84px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--chrome); font: inherit; line-height: 1.5; }
   #lecture-app-ui #lui-equation-text { box-sizing: border-box; width: 100%; resize: vertical; min-height: 74px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); color: var(--ink); font: 14px/1.5 Consolas, monospace; }
   #lecture-app-ui .lui-equation-preview { display: flex; min-height: 70px; padding: 12px; border-radius: 8px; color: var(--brand); background: var(--brand-wash); overflow: auto; font-size: 20px; }
   #lecture-app-ui .lui-equation-preview svg { flex: none; margin: auto; }

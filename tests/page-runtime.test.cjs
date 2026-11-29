@@ -20,6 +20,57 @@ async function create(page, name) {
   await button(page, name).click();
 }
 
+test('PaddleOCR reads selected ink locally, remembers the language and replaces ink in one undo step', async t => {
+  const page = await workspace(t);
+  await create(page, 'New Canvas');
+  async function draw(points) {
+    await page.mouse.move(...points[0]);
+    await page.mouse.down();
+    for (const [x,y] of points.slice(1)) await page.mouse.move(x,y,{steps:4});
+    await page.mouse.up();
+  }
+  // A block capital H written with a pen.
+  await draw([[400,330],[400,405]]);
+  await draw([[447,330],[447,405]]);
+  await draw([[400,367],[447,367]]);
+  await page.locator('[data-tool="lasso"]').click();
+  await draw([[375,300],[475,300],[475,430],[375,430],[375,300]]);
+  const dialog = page.getByRole('dialog', {name:'Convert to Text'});
+  const open = async () => {
+    await page.mouse.click(420,367,{button:'right'});
+    await button(page,'Convert to Text').click();
+  };
+  const finished = () => page.waitForFunction(() => {
+    const output = document.querySelector('#lui-handwriting-result');
+    return !output.readOnly && output.value.trim().length > 0;
+  }, null, {timeout:60000});
+  await open();
+  await finished();
+  assert.equal(await dialog.getByLabel('Recognized text').inputValue(), 'H');
+  await dialog.getByLabel('Handwriting language').selectOption('th');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  await open();
+  assert.equal(await dialog.getByLabel('Handwriting language').inputValue(),'th');
+  await dialog.getByLabel('Handwriting language').selectOption('en');
+  await finished();
+  await dialog.getByLabel('Recognized text').fill('Edited handwriting');
+  await button(page,'Replace handwriting').click();
+  await button(page,'Undo').click();
+  const entries = async () => {
+    await page.locator('[data-action="leave-board"]').click();
+    return page.evaluate(async () => (await window.lectureCanvasStorage.read()).ink.flatMap(([,items]) => items));
+  };
+  const restored = await entries();
+  assert.equal(restored.length,3);
+  assert(restored.every(item => !item.object));
+  await page.getByRole('button',{name:/^Untitled canvas /}).click();
+  await button(page,'Redo').click();
+  const [text] = await entries();
+  assert.equal(text.object,'text');
+  assert.equal(text.text,'Edited handwriting');
+  assert.equal(text.textBox,true);
+});
+
 test('Canvas inserts and edits LaTeX, preserves the selected object and restores it after reload', async t => {
   const page = await workspace(t);
   await create(page, 'New Canvas');

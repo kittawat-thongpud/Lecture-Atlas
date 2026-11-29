@@ -290,6 +290,7 @@
         <button type="button" data-action="context-delete" data-shortcut-hint="canvas.delete" hidden><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Delete<kbd aria-hidden="true"></kbd></button>
         <hr>
         <button type="button" data-action="context-recognize"><span class="lui-action-art" data-art="scan" aria-hidden="true"></span>Pattern recognition</button>
+        <button type="button" data-action="context-text"><span class="lui-action-art" data-art="text" aria-hidden="true"></span>Convert to Text</button>
         <button type="button" data-action="context-equation"><span class="lui-action-art" data-art="equation" aria-hidden="true"></span><span class="lui-equation-action-label">Convert to Equation</span></button>
         <button type="button" data-action="context-edit-image" hidden><span data-art="crop" aria-hidden="true"></span>Edit image</button>
         <button type="button" data-action="context-create-image" hidden><span data-art="gallery" aria-hidden="true"></span>Create image from selection</button>
@@ -399,6 +400,20 @@
         <button type="button" class="lui-primary" data-action="apply-image-edit">Apply</button>
       </div>
     </div>
+  </dialog>
+
+  <dialog class="lui-dialog lui-handwriting-dialog" aria-labelledby="lui-handwriting-title">
+    <form class="lui-notebook-form">
+      <h2 id="lui-handwriting-title">Convert to Text</h2>
+      <label for="lui-handwriting-language">Handwriting language</label>
+      <select id="lui-handwriting-language">
+        <option value="en">English</option><option value="th">ไทย</option><option value="ch">简体中文</option>
+      </select>
+      <label for="lui-handwriting-result">Recognized text</label>
+      <textarea id="lui-handwriting-result" rows="4" aria-describedby="lui-handwriting-status"></textarea>
+      <p id="lui-handwriting-status" class="lui-equation-hint" role="status"></p>
+      <div class="lui-dialog-actions"><button type="button" class="lui-quiet" data-ocr-cancel>Cancel</button><button type="submit" class="lui-primary" disabled>Replace handwriting</button></div>
+    </form>
   </dialog>
 
   <dialog class="lui-dialog lui-equation-dialog" aria-labelledby="lui-equation-title">
@@ -585,6 +600,7 @@
 <script src="canvas-pages.js"></script>
 <script src="image-input.js"></script>
 <script src="image-adjustment.js"></script>
+<script src="handwriting-text.js"></script>
 <script src="canvas.js"></script>
 </body>
 </html>

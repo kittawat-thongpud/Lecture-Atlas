@@ -1,0 +1,20 @@
+Lecture Atlas includes the Thai, English and Chinese PP-OCRv5 mobile text recognizers
+from PaddlePaddle/PaddleOCR. The ONNX exports are from RapidAI/RapidOCR v3.10.0.
+The model distributions are licensed under Apache License 2.0. See
+PaddleOCR-Apache-2.0.txt in this directory.
+
+Original model cards:
+https://huggingface.co/PaddlePaddle/th_PP-OCRv5_mobile_rec
+https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec
+https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec
+
+Upstream export directory:
+https://www.modelscope.cn/models/RapidAI/RapidOCR/files?Revision=v3.10.0
+The exports under onnx/PP-OCRv5/rec/ were renamed locally without changing
+their contents. Each JSON alphabet was extracted from the corresponding model
+metadata, with CTC blank and trailing space entries added for decoding.
+
+Local file    Export filename             SHA-256
+th.onnx       th_PP-OCRv5_rec_mobile.onnx de541dd83161c241ff426f7ecfd602a0ba77d686cf3ab9a6c255ea82fd08006e
+en.onnx       en_PP-OCRv5_rec_mobile.onnx c3461add59bb4323ecba96a492ab75e06dda42467c9e3d0c18db5d1d21924be8
+ch.onnx       ch_PP-OCRv5_rec_mobile.onnx 5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5

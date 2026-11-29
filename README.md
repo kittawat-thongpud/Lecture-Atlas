@@ -33,6 +33,10 @@ All panels share the interaction rules in `web/panels.js`. Use `lecturePanels.sh
 3. Choose **New → New Board**, then **Add reference**. Search by title or tag and place saved documents on the map. Drag a card to arrange it. Select **Connect** and tap a second card to link the pair. Select a card and choose **Open** to work in the same source editor. Tap outside or use Back to return to the map.
 4. Choose **New folder**, enter a name, and select **Create**. The folder appears in the current gallery. Open it to add subfolders. Drag a document or folder onto a folder card or an ancestor in the path. On a touchscreen or with a pen, hold the card and drag it. A quick swipe scrolls the gallery. With a keyboard, cut a focused card, open the destination, and paste. Use the pencil to rename a folder and the gear to customize its cover or background. Folders appear across the Library and matching document types.
 
+### Convert handwriting to text
+
+Select handwriting on Canvas with the wand. Right-click the selection or press and hold with the pen or a finger, then choose **Convert to Text**. Choose English, Thai or Simplified Chinese. Review and edit the suggestion before selecting **Replace handwriting**. The result is an ordinary Canvas text box, and Undo restores the original ink. The app remembers the last language on this device. All three PaddleOCR PP-OCRv5 Mobile models are bundled with Android and Windows and run offline. Model credits and hashes are in `web/licenses/PaddleOCR-models.txt`.
+
 ### HTML with external resources
 
 Use full HTTPS URLs for stylesheets, scripts, images or data. If a lecture website supplies several files under one directory, place a `<base href="https://example.org/lectures/week-1/">` in the document head before relative references such as `<script src="lesson.js" defer></script>` or `fetch("examples.json")`. The preview preserves the document's head, body, styles and script order. **Reload** runs the saved-in-editor source again, including after following a link inside the preview.

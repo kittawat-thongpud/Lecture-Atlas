@@ -1804,6 +1804,11 @@
       || (stroke.tool !== 'marker' && stroke.tool !== 'erase' && stroke.opacity > 0)));
   }
 
+  function textRecognitionSources() {
+    return selectedStrokes.filter(stroke => !stroke.object && stroke.tool !== 'marker'
+      && stroke.tool !== 'erase' && stroke.opacity !== 0 && stroke.points?.length);
+  }
+
   function positionContextMenu() {
     const bounds = find('.lui-board-page').getBoundingClientRect();
     const x = contextAnchor.clientX - bounds.left;
@@ -1853,6 +1858,7 @@
     find('[data-action="context-properties"]').hidden = !selectedStrokes.some(editableInk);
     find('[data-action="context-recognize"]').disabled = !selectedStrokes.some((stroke) => !stroke.object);
     const item = count === 1 ? selectedStrokes[0] : null;
+    find('[data-action="context-text"]').disabled = !textRecognitionSources().length;
     find('[data-action="context-equation"]').disabled = !equationSources().length;
     find('.lui-equation-action-label').textContent = item?.object === 'equation' ? 'Edit equation' : 'Convert to Equation';
     find('[data-action="context-edit-image"]').hidden = item?.object !== 'image';
@@ -2356,7 +2362,7 @@
       + (sup ? `^{${sup.join(' ')}}` : '')).join(' ');
   }
 
-  function visibleEquationPaths(stroke, masks) {
+  function visibleInkPaths(stroke, masks) {
     const points = stroke.points.map((point) => ({ ...pixels(point), time: point.time }));
     const cuts = [...(stroke.erasures || []), ...(masks || [])].map((mask) => {
       const path = mask.points.map(pixels);
@@ -2390,7 +2396,7 @@
     if (strokes.length === 1 && strokes[0].object === 'equation') return latexSource(strokes[0].source);
     if (strokes.length > 100) return '';
     const boxes = strokes.filter((stroke) => stroke.opacity !== 0)
-      .flatMap((stroke) => visibleEquationPaths(stroke, masks.get(stroke)))
+      .flatMap((stroke) => visibleInkPaths(stroke, masks.get(stroke)))
       .map((points) => ({ ...pointBounds(points), path: points.length > 72 ? sampleByLength(points, 72) : points }));
     if (boxes.length > 100) return '';
     const source = handwritingLayout(boxes);
@@ -2447,7 +2453,7 @@
       }
     };
     try {
-      const paths = edit.strokes.flatMap((stroke) => visibleEquationPaths(stroke, masks.get(stroke)));
+      const paths = edit.strokes.flatMap((stroke) => visibleInkPaths(stroke, masks.get(stroke)));
       if (!paths.length || paths.reduce((count, path) => count + path.length, 0) > 4608) {
         hint.textContent = paths.length ? 'Ink2TeX works best with one short equation. Review the built-in suggestion.'
           : 'Select visible handwriting to use Ink2TeX.';
@@ -2562,14 +2568,41 @@
       selectInsertedItem(target);
       next = [...entries, equation];
     } else {
-      const selection = new Set(strokes);
-      const last = entries.findLastIndex(stroke => selection.has(stroke));
-      next = entries.flatMap((stroke, i) => i === last ? [equation] : selection.has(stroke) ? [] : [stroke]);
+      next = replaceSelectionWith(entries, strokes, equation);
     }
     equationImage(source, paletteColor(equation.color), svg);
     commitBoardEdit(key, next, [equation]);
     equationDialog.close();
     boardStatus(original ? 'Equation updated' : 'Equation placed');
+  }
+
+  function replaceSelectionWith(entries, strokes, item) {
+    const selection = new Set(strokes);
+    const last = entries.findLastIndex(stroke => selection.has(stroke));
+    return entries.flatMap((stroke, i) => i === last ? [item] : selection.has(stroke) ? [] : [stroke]);
+  }
+
+  function convertHandwritingToText() {
+    const key = inkKey();
+    const sources = textRecognitionSources();
+    const masks = subsequentErasures(history(), sources);
+    const visible = sources.map(stroke => ({stroke, paths:visibleInkPaths(stroke, masks.get(stroke))}))
+      .filter(entry => entry.paths.length);
+    setPanel(null);
+    if (!visible.length) return boardStatus('Select visible handwriting to convert.');
+    const strokes = visible.map(entry => entry.stroke);
+    const paths = visible.flatMap(entry => entry.paths);
+    const bounds = pointBounds(strokes.flatMap(stroke => stroke.points));
+    window.lectureHandwriting.open(paths, inlineTextInput.maxLength, text => {
+      const entries = history();
+      if (key !== inkKey() || !strokes.every(stroke => entries.includes(stroke))) return;
+      const format = {...defaultTextFormat, color:defaultTextFormat.color ?? strokes[0].color};
+      const width = Math.max(format.fontSize * 4, bounds.width * canvasSize.width);
+      const points = textLayoutPoints({x:bounds.left, y:bounds.top}, width, text, format);
+      const item = {tool:'pen', object:'text', textBox:true, opacity:100, width:1, ...format, text, points};
+      commitBoardEdit(key, replaceSelectionWith(entries, strokes, item), [item]);
+      boardStatus('Handwriting converted to text');
+    });
   }
 
   const graphemeSegments = new Intl.Segmenter();
@@ -5165,6 +5198,7 @@
       recognizeSelection();
       setPanel(null);
     }
+    if (action === 'context-text') convertHandwritingToText();
     if (action === 'context-equation') openEquationDialog(equationSources());
     if (action === 'board-insert-equation' || action === 'context-insert-equation') {
       finishInk();
