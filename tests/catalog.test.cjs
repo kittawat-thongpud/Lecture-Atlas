@@ -939,21 +939,33 @@ test('a touch drag files an immediately saved blank Canvas', async t => {
   assert.equal(await page.getByRole('button', { name: /^Move / }).count(), 0);
   const folder = card(page, 'Untitled folder');
   await folder.scrollIntoViewIfNeeded();
-  const source = await card(page, 'Untitled canvas').boundingBox();
-  const dest = await folder.boundingBox();
-  const point = box => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
   const touch = await page.context().newCDPSession(page);
   await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
-  const pickup = { x: source.x + 12, y: point(source).y };
+  // Scrolling the folder into view can leave only the lower part of the Canvas
+  // tile in the gallery. Start the long press at a point that is still hittable.
+  const visiblePoint = (tile, offset) => tile.evaluate((el, offset) => {
+    const gallery = el.closest('.lc-results').getBoundingClientRect();
+    const card = el.getBoundingClientRect();
+    const top = Math.max(0, gallery.top, card.top);
+    const bottom = Math.min(innerHeight, gallery.bottom, card.bottom);
+    const x = card.x + (offset ?? card.width / 2);
+    const y = (top + bottom) / 2;
+    if (top >= bottom || !el.contains(document.elementFromPoint(x, y))) {
+      throw new Error('No visible touch point on ' + el.textContent.trim());
+    }
+    return { x, y };
+  }, offset);
+  const pickup = await visiblePoint(card(page, 'Untitled canvas'), 12);
+  const drop = await visiblePoint(folder, null);
   await touch.send('Input.dispatchTouchEvent', { type:'touchStart', touchPoints:[pickup] });
   await page.locator('.lf-dragging').waitFor();
   const chip = page.locator('.lf-drag-chip');
   await chip.locator('[data-art="canvas"]').waitFor();
   assert.equal(await chip.innerText(), 'Untitled canvas');
   await expectChipAt(page, pickup);
-  await touch.send('Input.dispatchTouchEvent', { type:'touchMove', touchPoints:[point(dest)] });
+  await touch.send('Input.dispatchTouchEvent', { type:'touchMove', touchPoints:[drop] });
   await page.locator('.lf-card.lf-drop-target').waitFor();
-  await expectChipAt(page, point(dest));
+  await expectChipAt(page, drop);
   assert.notEqual(await chip.evaluate(el => getComputedStyle(el).boxShadow), 'none');
   // The new gallery tile must receive the animation, even when removing the last unfiled item changes its row.
   await page.evaluate(() => {
