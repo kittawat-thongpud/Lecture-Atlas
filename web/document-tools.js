@@ -186,7 +186,7 @@
     const saved = await cacheGet(cacheKey); if (saved && rev === saved.rev) return withOcr(saved.rows);
     const rows = [];
     if (doc.kind === 'note') {
-      const body = (await window.lectureMiniApps.record(doc.id))?.body || '';
+      const body = doc.body ?? (await window.lectureMiniApps.record(doc.id))?.body ?? '';
       let offset = 0;
       for (const [i,text] of body.split('\f').entries()) { rows.push({page:i+1,text,offset}); offset += text.length+1; }
     } else {
@@ -206,8 +206,11 @@
   documents.onChange(event => {
     if (event.type!=='saved' || !['pdf','note','canvas'].includes(event.kind)) return;
     indexing.schedule(JSON.stringify([event.key,event.pageId]),async current => {
-      const match=await documents.resolveReferences([event]);
-      const doc=match.get(event.key);
+      // Canvas uses the registry to expose the committed page IDs and text.
+      // Notes and PDFs already have their source and revision in the document store.
+      const doc = event.kind === 'canvas'
+        ? (await documents.resolveReferences([event])).get(event.key)
+        : await window.lectureMiniApps.record(event.id);
       if (doc && current()) await pages(doc,current,event.pageId);
     });
   });
