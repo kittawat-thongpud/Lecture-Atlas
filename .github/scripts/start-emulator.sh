@@ -11,7 +11,11 @@ test -x "$sdk/platform-tools/adb"
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   printf '%s\n' "$sdk/platform-tools" >> "$GITHUB_PATH"
 fi
-echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n lecture_ci -k "$image" -d pixel_tablet --force
+export ANDROID_AVD_HOME="$RUNNER_TEMP/atlas-avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n lecture_ci -p "$ANDROID_AVD_HOME/lecture_ci.avd" -k "$image" -d pixel_tablet --force
+test -s "$ANDROID_AVD_HOME/lecture_ci.ini"
+"$sdk/emulator/emulator" -list-avds | grep -Fx lecture_ci
 "$sdk/emulator/emulator" -avd lecture_ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/atlas-emulator.log" 2>&1 &
 if ! timeout 240 adb -s emulator-5554 wait-for-device ||
    ! timeout 240 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'; then
