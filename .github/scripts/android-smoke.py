@@ -10,6 +10,8 @@ PACKAGE = "com.lectureboard.workspace"
 ACTIVITY = PACKAGE + "/.MainActivity"
 TITLE = "PackageSmokeNote"
 BODY = "KeptAfterRelaunch"
+# Older Android WebViews expose the value of an input without its accessible name.
+EDITABLE_VALUES = {"Document title": "Untitled note", "Note body": "", "Search Library": ""}
 
 def adb(*args):
     return subprocess.check_output(["adb", "-s", os.environ["ANDROID_SERIAL"], *args], text=True, errors="replace", timeout=25)
@@ -27,14 +29,24 @@ def find(label, editable=False):
             time.sleep(.2)
             continue
         root = ET.fromstring(adb("shell", "cat", "/data/local/tmp/atlas-smoke.xml"))
+        value_matches = []
         for node in root.iter("node"):
             attributes = node.attrib
-            labels = [attributes.get(k,"") for k in ("content-desc","text","hint")]
-            if editable and attributes.get("class") != "android.widget.EditText":
+            if attributes.get("package") != PACKAGE or attributes.get("enabled") != "true":
                 continue
-            if any(t == label or t.startswith(label + " ") for t in labels):
-                x,y,r,b = map(int,re.findall(r"-?\d+",attributes["bounds"]))
-                return str((x+r)//2), str((y+b)//2)
+            if editable != (attributes.get("class") == "android.widget.EditText"):
+                continue
+            x, y, right, bottom = map(int, re.findall(r"-?\d+", attributes["bounds"]))
+            if right <= x or bottom <= y:
+                continue
+            point = str((x + right) // 2), str((y + bottom) // 2)
+            labels = [attributes.get(key, "") for key in ("content-desc", "text", "hint")]
+            if any(text == label or text.startswith(label + " ") for text in labels):
+                return point
+            if editable and label in EDITABLE_VALUES and attributes.get("text", "") == EDITABLE_VALUES[label]:
+                value_matches.append(point)
+        if len(value_matches) == 1:
+            return value_matches[0]
         time.sleep(.2)
     details = ET.tostring(root,encoding="unicode")[-16000:] if root is not None else "No accessibility dump completed."
     raise RuntimeError("Visible control not found: " + label + "\n" + details)
