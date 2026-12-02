@@ -245,3 +245,7 @@
 #lecture-app-ui .lf-preview { display: grid; place-items: center; border-radius: 12px; min-height: 110px; background: var(--library-cover) center / cover no-repeat; }
 #lecture-app-ui .lf-tools { display: flex; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
 #lecture-app-ui .lf-appearance .lui-error:empty { display: none; }
+#library-trash .lt-items { display: grid; gap: .5rem; max-height: 55dvh; overflow: auto; }
+#library-trash .lt-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+#library-trash .lt-row strong { flex: 1 1 8rem; overflow-wrap: anywhere; }
+#library-backup .lui-dialog-actions { flex-wrap: wrap; }

@@ -58,6 +58,35 @@ async function dragCard(source, destination) {
   await source.dragTo(destination);
 }
 
+test('Library starts visible gallery previews on distinct display frames', async t => {
+  const page = await workspace(t,{width:1360,height:900});
+  for (const title of ['First','Second','Third']) {
+    await button(page,'New').click();
+    await button(page,'New note').click();
+    await page.getByLabel('Document title').fill(title);
+    await page.getByLabel('Note body').fill(title + ' preview');
+    await button(page,'Back').click();
+    await card(page,title).waitFor();
+  }
+  await page.waitForFunction(() => document.querySelectorAll('.lc-note-excerpt').length === 3);
+  await page.evaluate(() => {
+    const element=lecturePreviews.element;
+    window.previewFrames=[];
+    lecturePreviews.element=function(...args) {
+      previewFrames.push(document.timeline.currentTime);
+      return element.apply(this,args);
+    };
+    const save=new Promise(resolve=>{window.acknowledgeEditorSave=resolve;});
+    return lectureCatalog.render({previewsAfter:save});
+  });
+  await card(page,'Third').waitFor();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await page.evaluate(()=>previewFrames.length),0);
+  await page.evaluate(()=>acknowledgeEditorSave());
+  await page.waitForFunction(() => previewFrames.length === 3);
+  assert.equal(await page.evaluate(() => new Set(previewFrames).size),3);
+});
+
 async function expectChipAt(page, point) {
   await page.waitForFunction(({ x, y }) => {
     const rect = document.querySelector('.lf-drag-chip')?.getBoundingClientRect();
@@ -291,12 +320,13 @@ test('Canvas panels block touches, ink and zoom while allowing edits inside the 
   assert(await undo.isDisabled());
 });
 
-test('the sidebar offers Library and app settings on narrow and wide screens', async t => {
+test('the sidebar offers Library, Trash and app settings on narrow and wide screens', async t => {
   const page = await workspace(t, { width: 390, height: 740 });
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 740 });
     const nav = page.getByRole('navigation', { name: 'Workspace' });
-    assert.equal(await nav.getByRole('button').count(), 2);
+    assert.equal(await nav.getByRole('button').count(), 3);
+    await nav.getByRole('button', { name: 'Trash' }).waitFor();
     await nav.getByRole('button', { name: 'App settings' }).waitFor();
     assert.equal(await nav.getByRole('button', { name: 'Library' }).getAttribute('aria-current'), 'page');
     await button(page, 'New').waitFor();
@@ -796,7 +826,7 @@ test('Library confirms recursive deletion by right click and single document del
   await (await chooser).setFiles(path.join(__dirname,'fixtures','two-pages.pdf')); await imported;
   await page.reload();
   const folder = card(page, 'Coursework');
-  const itemDelete = page.getByRole('menuitem', {name:'Delete'});
+  const itemDelete = page.getByRole('menuitem', {name:'Move to Trash'});
   const dialog = page.locator('.lc-delete-dialog');
   await folder.click({button:'right'}); await itemDelete.click();
   assert.match(await dialog.innerText(), /Coursework/);
@@ -806,13 +836,13 @@ test('Library confirms recursive deletion by right click and single document del
   for (const title of ['Untitled Board', 'Untitled HTML', 'Untitled note', 'two-pages']) await card(page,title).waitFor();
   await page.reload();
   await folder.click({button:'right'}); await itemDelete.click();
-  await dialog.getByRole('button', {name:'Delete'}).click();
+  await dialog.getByRole('button', {name:'Move to Trash'}).click();
   await folder.waitFor({state:'hidden'});
   const outside = card(page,'Keep outside');
   await outside.waitFor();
   const catalogState = () => page.evaluate(async () => ({
-    canvases: lectureCanvas.catalog().length, boards: lectureBoard.catalog().length,
-    docs: (await lectureMiniApps.catalog()).map(d => d.title),
+    canvases: (await lectureWorkspace.documents.list({kind:'canvas'})).length, boards: (await lectureWorkspace.documents.list({kind:'map'})).length,
+    docs: (await lectureWorkspace.documents.list({kind:'note'})).map(d => d.title),
     folders: (await lectureGroups.read()).groups.length, pending: (await lectureGroups.read()).deleting
   }));
   const expected = {canvases:0, boards:0, docs:['Keep outside'], folders:0, pending:[]};
@@ -827,9 +857,38 @@ test('Library confirms recursive deletion by right click and single document del
   await input.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   await itemDelete.click();
   assert.match(await dialog.innerText(), /Keep outside/);
-  await dialog.getByRole('button',{name:'Delete'}).click();
+  await dialog.getByRole('button',{name:'Move to Trash'}).click();
   await page.getByText('No unfiled documents yet.').waitFor();
   assert.deepEqual((await catalogState()).docs, []);
+  await button(page,'Trash').click();
+  await button(page,'Restore Coursework').click();
+  await button(page,'Restore Keep outside').click();
+  await page.getByText('Trash is empty.',{exact:true}).waitFor();
+  await button(page,'Close').click();
+  await folder.click(); await card(page,'Week one').click();
+  for (const title of ['Untitled Board','Untitled HTML','Untitled note','two-pages']) await card(page,title).waitFor();
+});
+
+test('a restored folder keeps its ID after a name collision, and permanent deletion requires confirmation in Trash', async t => {
+  const page = await workspace(t, {width:1000,height:800});
+  const folder = await page.evaluate(async () => {
+    const parent = await lectureGroups.create('Old parent'), id = await lectureGroups.create('Lecture','library',parent);
+    await lectureGroups.moveToTrash({kind:'folder',id,title:'Lecture'});
+    await lectureGroups.moveToTrash({kind:'folder',id:parent,title:'Old parent'});
+    await lectureGroups.create('Lecture');
+    return id;
+  });
+  await button(page,'Trash').click(); await button(page,'Restore Lecture').click();
+  await page.getByRole('button',{name:'Restore Lecture',exact:true}).waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(async id => {
+    const restored = (await lectureGroups.read()).groups.find(folder => folder.id === id);
+    return [restored.name,restored.parentId];
+  },folder),['Lecture (2)',null]);
+  await button(page,'Delete permanently…').click(); await button(page,'Cancel').click();
+  await button(page,'Restore Old parent').waitFor();
+  await button(page,'Delete permanently…').click(); await button(page,'Delete permanently').click();
+  await page.getByText('Trash is empty.',{exact:true}).waitFor();
+  await page.reload(); await card(page,'Lecture (2)').waitFor(); await card(page,'Lecture').waitFor();
 });
 
 test('Library resumes confirmed deletion after reopening and refreshes a surviving Board reference', async t => {

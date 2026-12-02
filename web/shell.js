@@ -131,11 +131,15 @@
   let screen;
   let focusedSource = false;
   const backdrop = root.querySelector('.lui-source-backdrop');
-  backdrop.addEventListener('click', () => show('map'));
+  function returnFromSource() {
+    if (!window.lectureLinks?.back()) show('map');
+  }
+  backdrop.addEventListener('click',returnFromSource);
   function show(next) {
     if (!pages.has(next)) return;
+    if (next === 'library') window.lectureLinks?.clear();
     if (focusedSource && screen !== next) window.lecturePanels.release(pages.get(screen));
-    if (screen === 'canvas' && next !== screen) window.lectureCanvas.leave();
+    const canvasSave = screen === 'canvas' && next !== screen ? window.lectureCanvas.leave() : undefined;
     if (screen === 'library' && next !== screen) window.lectureCatalog.leave();
     if (screen === 'mini' && next !== screen) window.lectureMiniApps.close();
     if (next === 'map' || next === 'library') focusedSource = false;
@@ -145,7 +149,7 @@
     for (const control of root.querySelectorAll('[data-workspace-expand]')) control.lastChild.textContent = 'Expand editor';
     backdrop.hidden = !focusedSource;
     for (const [key, page] of pages) page.hidden = key !== next && !(key === 'map' && focusedSource);
-    if (focusedSource) window.lecturePanels.open(pages.get(next), () => show('map'), { backdrop });
+    if (focusedSource) window.lecturePanels.open(pages.get(next), returnFromSource, { backdrop });
     root.dataset.activeScreen = next;
     screen = next;
     window.lectureCanvas.onScreen(next);
@@ -155,7 +159,7 @@
       next === 'map' ? 'Board' : next === 'mini' ? 'Documents' : 'Canvas';
     if (next !== 'canvas') root.querySelector('.lui-sr').textContent = next === 'mini' ? '' : title;
     document.title = title + ' · Lecture Atlas';
-    if (next === 'library') window.lectureCatalog.render();
+    if (next === 'library') window.lectureCatalog.render({previewsAfter:canvasSave});
   }
 
   window.lectureLaunch = id => {

@@ -81,7 +81,7 @@
         } else {
           transfer = null;
           if (msg.action === 'error') task.reject(Error(msg.message || 'Could not finish the output.'));
-          else task.resolve();
+          else task.resolve(msg.action);
         }
       } catch (err) {
         if (transfer === task) { transfer = null; port.postMessage(JSON.stringify({id:task.id, action:'cancel'})); task.reject(err); }
@@ -104,13 +104,13 @@
       port.postMessage(JSON.stringify({id, action, name, type:blob.type, size:blob.size, paper}));
     });
   }
-  function download(blob, name) {
+  function download(blob, name, parent = dialog) {
     const link = document.createElement('a');
     link.download = name;
     const url = URL.createObjectURL(blob);
     link.href = url;
     // The modal owns the user action. Its input gate also applies to programmatic clicks.
-    dialog.append(link);
+    parent.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -182,8 +182,11 @@
       return browserPrint(html, signal);
     }
     const name = fileName(doc.title + (ext === 'png' && doc.count > 1 ? ' - Page ' + range[0] : ''), ext);
-    if (native) return sendNative('save', name, blob, signal);
-    download(blob, name);
+    return saveFile(blob, name, signal, dialog);
+  }
+  function saveFile(blob, name, signal, parent) {
+    if (port || location.hostname === 'appassets.androidplatform.net') return sendNative('save', name, blob, signal);
+    download(blob, name, parent);
   }
   function options() {
     const selectPages = source.count > 1 && (printing || format.value === 'pdf');
@@ -260,5 +263,5 @@
       if (!e.repeat && window.lecturePanels.allows(page)) button.click();
     }
   });
-  window.lectureOutput = {buttons, asDataURL, documentHTML, staticHTML, rasterScale, paperPoints, escape};
+  window.lectureOutput = {loadPdfWriter, buttons, asDataURL, documentHTML, staticHTML, rasterScale, paperPoints, escape, saveFile};
 })();

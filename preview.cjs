@@ -2,13 +2,12 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
-const root = path.join(__dirname, 'web');
 const types = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm',
   '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png'
 };
-function handleRequest(req, res) {
+function handleRequest(root, req, res) {
   if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405).end();
   let pathname;
   try { pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); }
@@ -24,8 +23,8 @@ function handleRequest(req, res) {
   });
 }
 
-function createPreviewServer() {
-  return http.createServer(handleRequest);
+function createPreviewServer(directory = path.join(__dirname, 'web')) {
+  return http.createServer(handleRequest.bind(null,path.resolve(directory)));
 }
 
 if (require.main === module) {

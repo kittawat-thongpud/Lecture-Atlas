@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const prefix = 'lecture-mind-map-v1/';
+  const prefix = window.lectureWorkspace.storageName('lecture-mind-map-v1/');
   const nodeWidth = 210;
   const nodeHeight = 136;
   const gap = 24;
@@ -17,9 +17,9 @@
   let generation = 0;
   let camera, activeCardDrag;
   const cardDragThreshold = 4;
-  let message, history, editorBar;
+  let message, history, editorBar, presenting;
   function snapshot() {
-    return structuredClone({ title: board.title, tags: board.tags, appearance: board.appearance, nodes: board.nodes, links: board.links });
+    return structuredClone({ title: board.title, tags: board.tags, appearance: board.appearance, order:board.order, nodes: board.nodes, links: board.links });
   }
 
   function el(tag, cls, text) {
@@ -50,11 +50,12 @@
     return [...result.values()].sort((a,b) => b.updatedAt - a.updatedAt);
   }
   const previews = window.lecturePreviews;
-  const key = previews.sourceKey;
+  const {documents, sourceKey: key} = window.lectureWorkspace;
   const sourceLinks = new Map(), boardLinks = new Map();
   let indexed = false;
+  const nodeSource = node => ({kind: node.kind, id: node.ref});
   function indexReferences(record) {
-    const next = new Set(record.nodes.map(node => key({ kind: node.kind, id: node.ref })));
+    const next = new Set(record.nodes.map(node => key(nodeSource(node))));
     for (const source of boardLinks.get(record.id) || []) {
       if (!next.has(source)) {
         const dependents = sourceLinks.get(source);
@@ -71,23 +72,24 @@
   window.addEventListener('storage', e => {
     if (!e.key || e.key.startsWith(prefix)) { indexed = false; sourceLinks.clear(); boardLinks.clear(); }
   });
-  async function sourceCatalog() {
-    const [mini] = await Promise.all([window.lectureMiniApps.catalog(), window.lectureCanvas.ready]);
-    return new Map([...mini, ...window.lectureCanvas.catalog()].map(doc => [key(doc), doc]));
+  function sourcesOf(record) {
+    return documents.resolveReferences(record.nodes.map(nodeSource));
   }
   function queuePreview(id) {
     previews.schedule(prefix + id, async current => {
-      const docs = await sourceCatalog();
-      const record = unsaved.get(id) || JSON.parse(localStorage.getItem(prefix + id));
+      const record = JSON.parse(localStorage.getItem(prefix + id));
       if (record && current()) {
+        const docs = await sourcesOf(record);
+        if (!current()) return;
         const markup = await savedThumbnail(record, docs);
         if (current()) previews.published(key({kind: 'map', id}), markup);
       }
     });
   }
-  previews.onCommit(source => {
+  documents.onChange(change => {
+    if (change.kind === 'map') return;
     if (!indexed) { savedBoards().forEach(indexReferences); indexed = true; }
-    for (const id of sourceLinks.get(source) || []) queuePreview(id);
+    for (const id of sourceLinks.get(change.key) || []) queuePreview(id);
   });
 
   function store(field) {
@@ -103,6 +105,7 @@
       unsaved.delete(board.id);
       indexReferences(board);
       queuePreview(board.id);
+      documents.saved({kind: 'map', id: board.id});
     } catch {
       unsaved.set(board.id, board);
       if (message) message.textContent = 'Couldn’t save this Board. Check device storage.';
@@ -110,9 +113,9 @@
   }
   function catalog() {
     return savedBoards().map(record => ({
-      id: record.id, kind: 'map', title: record.title, tags: record.tags || [], createdAt: record.createdAt,
+      id: record.id, kind: 'map', title: record.title, tags: record.tags || [], createdAt: record.createdAt, previewRevision:record.previewRevision, backlinkNodes:() => record.nodes,
       preview: async docs => {
-        await previews.flush(prefix + record.id);
+        await previews.jobs.flush(prefix + record.id);
         const markup = await savedThumbnail(record, docs);
         return previewNode(markup);
       },
@@ -124,15 +127,17 @@
     unsaved.delete(id);
     indexReferences({ id, nodes: [] });
     boardLinks.delete(id);
-    await previews.flush(prefix + id);
+    previews.jobs.cancel(prefix + id);
     await previews.forget(key({kind: 'map', id}));
   }
-  function open(id) {
+  function open(id,at) {
     if (!id) return window.lectureCatalog.open('map');
-    board = savedBoards().find(record => record.id === id);
+    board = unsaved.get(id) || JSON.parse(localStorage.getItem(prefix + id));
     if (!board) throw new Error('This Board is unavailable.');
     history = window.lectureUI.editHistory(snapshot());
-    selected = connecting = null;
+    selected = at?.node || null;
+    presenting = at?.slide || null;
+    connecting = null;
     camera?.dispose();
     camera = null;
     window.lectureShowScreen('map');
@@ -342,7 +347,7 @@
     const output = {kind:'map', title:record.title, count:1, printHTML,
       async file() { return new Blob([await printHTML()], {type:'text/html'}); }};
     async function printHTML() {
-      const [svg, styles] = await Promise.all([sourceCatalog().then(docs => thumbnail(record, docs)), boardStyles()]);
+      const [svg, styles] = await Promise.all([sourcesOf(record).then(docs => thumbnail(record, docs)), boardStyles()]);
       const bounds = svg.viewBox.baseVal;
       const {width, height} = window.lectureOutput.paperPoints(bounds, record.appearance.page);
       output.paper = [width, height];
@@ -375,6 +380,7 @@
       if (groupId !== null) await window.lectureGroups.unassign('map', record.id);
       throw new Error('Couldn’t create this Board. Check device storage and try again.');
     }
+    documents.saved({kind: 'map', id: record.id});
     if (document.querySelector('#lecture-app-ui').dataset.activeScreen !== 'library'
         || window.lectureCatalog.scope !== scope || window.lectureCatalog.folderId !== groupId) return;
     open(record.id);
@@ -384,7 +390,7 @@
   }
 
   async function refreshSources(ticket) {
-    const docs = await sourceCatalog();
+    const docs = await sourcesOf(board);
     if (ticket !== generation || !board) return;
     await prepareReferences(board, docs);
     if (ticket !== generation || !board) return;
@@ -401,6 +407,7 @@
     camera?.dispose();
     const shell = el('div', 'lb-workspace');
     const add = button('', 'lui-primary le-extra', chooseSource);
+    add.disabled = true;
     add.setAttribute('aria-label', 'Add reference');
     add.title = 'Add reference';
     add.append(window.lectureUI.art('add', true), el('span', 'le-extra-label', 'Add reference'));
@@ -434,6 +441,8 @@
       }
     });
     const head = editorBar.head;
+    const present = window.lectureLinks.action('Present',presentationOrder);
+    head.querySelector('.le-more')?.before(present);
     const properties = el('div', 'lb-properties');
     const tools = el('div','lb-tools');
     tools.setAttribute('aria-label','Selected reference');
@@ -466,12 +475,12 @@
         painting.catch(() => { if (current()) target.textContent = 'Preview unavailable'; });
       }
     }, { root: viewport });
-    refreshSources(ticket).then(updated => { if (updated) renderNodes(); }).catch(() => {
+    refreshSources(ticket).then(updated => { if (updated) {renderNodes(); if (presenting) showSlide(); else if (selected) centerSelection();} }).catch(() => {
       if (ticket !== generation) return;
       sources = new Map();
       renderNodes();
       message.textContent = 'Couldn’t read all Library references.';
-    });
+    }).finally(() => { if (ticket === generation) add.disabled = false; });
   }
 
   function selectedCard() {
@@ -502,9 +511,7 @@
       if (!id) return;
       const node = board.nodes.find(item => item.id === id);
       const src = sources.get(key({kind:node.kind,id:node.ref}));
-      const openSource = button('Open', 'lui-quiet', () => {
-        if (src.open) src.open(); else window.lectureMiniApps.open(src.kind, src.id, 'map');
-      });
+      const openSource = button('Open', 'lui-quiet', () => openSourceAt(node,src));
       openSource.disabled = !src;
       const connect = button('Connect', 'lui-quiet', () => { connecting = id; select(id); });
       connect.disabled = board.nodes.length < 2;
@@ -593,10 +600,15 @@
     query.placeholder = 'Search by name or tag';
     query.setAttribute('aria-label', 'Find a reference');
     const rows = el('div', 'lb-choices');
+    let candidates;
     function filter() {
+      if (!candidates) {
+        rows.replaceChildren(el('p', 'lm-status', 'Loading documents…'));
+        return;
+      }
       const normalize = value => String(value).normalize('NFKC').toLocaleLowerCase();
       const tokens = normalize(query.value).replaceAll('#', ' ').split(/\s+/).filter(Boolean);
-      const matches = [...sources.values()].filter(doc => {
+      const matches = candidates.filter(doc => {
         const name = normalize([doc.title, doc.notebook, ...doc.tags].filter(Boolean).join(' '));
         return tokens.every(token => name.includes(token));
       });
@@ -627,6 +639,7 @@
             x += size.width + gap;
             if (x + size.width > (visible.right - bounds.left) / factor) { x = firstX; y += size.height + gap; }
           }
+          sources.set(key(doc), doc);
           board.nodes.push({ id, kind: doc.kind, ref: doc.id, title: doc.title, x, y, ...size });
           selected = id;
           connecting = null;
@@ -650,8 +663,12 @@
     query.focus();
     filter();
     const ticket = generation;
-    refreshSources(ticket).then(() => { if (dialog.open) filter(); }).catch(() => {
-      if (dialog.open) rows.append(el('p','lm-status','Couldn’t load all saved documents.'));
+    documents.list({referencesOnly: true}).then(records => {
+      if (!dialog.open || generation !== ticket) return;
+      candidates = records;
+      filter();
+    }).catch(() => {
+      if (dialog.open) rows.replaceChildren(el('p','lm-status','Couldn’t load all saved documents.'));
     });
   }
 
@@ -859,12 +876,75 @@
     });
   }
 
+  function openSourceAt(node,doc) {
+    if (!doc) return;
+    const n = reference.supports(node.kind) ? reference.settings(node,doc).page : 1;
+    return documents.open({...doc,at:{page:n,pageId:doc.pageIds?.[n-1]}}, 'map');
+  }
+  function centerSelection() {
+    const rect = selectedCard()?.getBoundingClientRect(), area = viewport.getBoundingClientRect();
+    if (rect) camera.panBy(area.left+area.width/2-rect.left-rect.width/2,area.top+area.height/2-rect.top-rect.height/2);
+  }
+  function ordered() {
+    const nodes = new Map(board.nodes.map(node => [node.id,node]));
+    return [...new Set([...(board.order || []),...nodes.keys()])].map(id => nodes.get(id)).filter(Boolean);
+  }
+  function presentationOrder() {
+    const {modal,action,el} = window.lectureLinks;
+    const box = modal('Presentation order'), rows = el('div');
+    box.append(rows);
+    function redraw() {
+      const list = ordered();
+      rows.replaceChildren();
+      if (!list.length) rows.append(el('p','Add a reference to present this Board.'));
+      list.forEach((node,i) => {
+        const row = el('div'); row.className = 'atlas-order-row';
+        row.append(el('span',(i+1)+'. '+(sourceOf(node)?.title || node.title || 'Unavailable reference')));
+        for (const [label,delta] of [['Move up',-1],['Move down',1]]) {
+          const control = action(label,() => {
+            const ids = list.map(n => n.id); ids.splice(i,1); ids.splice(i+delta,0,node.id);
+            board.order = ids; store('order'); redraw();
+          });
+          control.disabled = !list[i+delta]; row.append(control);
+        }
+        rows.append(row);
+      });
+    }
+    redraw();
+    if (board.nodes.length) box.append(action('Start presentation',() => {box.close();presenting=ordered()[0].id;showSlide();}));
+  }
+  function stopPresentation() { presenting=null;page.querySelector('.atlas-stage')?.remove(); }
+  function showSlide() {
+    page.querySelector('.atlas-stage')?.remove();
+    const list=ordered(), index=list.findIndex(n => n.id === presenting), node=list[index];
+    if (!node) return stopPresentation();
+    const doc=sourceOf(node), {action,el}=window.lectureLinks;
+    const stage=el('section'), frame=el('div'), controls=el('nav');
+    stage.className='atlas-stage'; frame.className='atlas-slide'; stage.tabIndex=-1;
+    const change=delta => { if (list[index+delta]) {presenting=list[index+delta].id;showSlide();} };
+    const prev=action('Previous',() => change(-1)), next=action('Next',() => change(1));
+    prev.disabled=index===0; next.disabled=index===list.length-1;
+    const open=action('Open source',() => openSourceAt(node,doc));open.disabled=!doc;
+    controls.append(prev,el('span',(index+1)+' / '+list.length),next,open,action('End presentation',stopPresentation));
+    stage.append(el('h2',doc?.title || node.title || 'Source unavailable'),frame,controls); page.append(stage);stage.focus();
+    stage.onkeydown=e => {
+      if (!['ArrowLeft','ArrowRight','Escape'].includes(e.key)) return;
+      e.preventDefault();e.stopPropagation();
+      if(e.key==='Escape') stopPresentation(); else change(e.key==='ArrowLeft'?-1:1);
+    };
+    if (doc) {
+      const draw = reference.supports(node.kind) ? reference.paint(frame,doc,reference.settings(node,doc).page) : preview(frame,doc);
+      draw.catch(() => {frame.textContent='Preview unavailable';});
+    }
+  }
   function back() {
+    if (presenting) {stopPresentation();return true;}
+    if (window.lectureLinks.back()) return true;
     if (connecting) { connecting = null; select(selected); return true; }
     activeCardDrag?.cancel();
     camera?.dispose();
     camera = null;
-    previews.flush(prefix + board.id);
+    previews.jobs.flush(prefix + board.id);
     board = selected = null;
     generation++;
     observer?.disconnect();
@@ -872,5 +952,20 @@
     window.lectureShowScreen('library');
     return true;
   }
-  window.lectureBoard = { open, create, remove, resume, back, catalog, previewNode };
+  window.lectureBoard = {
+    async exportBundle(doc) {
+      const data=savedBoards().find(b => b.id===doc.id);
+      const asset=data?.appearance?.background?.asset;
+      return {data,background:asset ? await window.lectureCanvasStorage.readPageImage(asset) : null};
+    },
+    async importBundle({id,title,data,background}) {
+      if (background && data.appearance?.background?.asset) await window.lectureCanvasStorage.writePageImage(data.appearance.background.asset,background);
+      const record={...data,id,title}; localStorage.setItem(prefix+id,JSON.stringify(record));
+      indexReferences(record);queuePreview(id);documents.saved({id,kind:'map'});
+    },
+    location:() => board && ({kind:'map',id:board.id,title:board.title,at:{node:selected,slide:presenting}}), open, create, remove, resume, back, catalog, previewNode, hasUnsaved: () => unsaved.size > 0 };
+  documents.register(['map'], {
+    referenceable: false, list: catalog, create: (_kind, folder) => create(folder),
+    open: doc => open(doc.id,doc.at), remove
+  });
 })();

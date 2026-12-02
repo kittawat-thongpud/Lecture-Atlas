@@ -15,6 +15,7 @@ Open the gear in Library and choose **Settings → Appearance**. Color mode foll
 | Layer | Source | Responsibility |
 | --- | --- | --- |
 | App shell | `web/shell.js`, `web/index.html` | Library navigation, Back, and the focused editor over a Board |
+| Shared workspace | `web/workspace.js` | Document identities and adapters, save and deletion events, per-key background jobs |
 | Core theme | `web/theme.css`, `web/assets/` | Original light and dark Canvas colors, type, focus states, page headings, app tiles, shared buttons, dialogs and artwork |
 | Library and app catalogs | `web/catalog.js`, `web/catalog.css`, `web/group-store.js` | Search by name or tag, nested folders and shared membership, type-specific folder contents and navigation |
 | Canvas | `web/canvas.js`, `web/canvas-pages.js`, `web/canvas.css`, `web/canvas-storage.js` | Drawing tools, text, image editing, PDF insertion, pages, recognition, saved previews |
@@ -50,6 +51,10 @@ Each host has its own local Library. Browser data belongs to its origin and prof
 When a prior native SQLite Library has documents, the installed app offers **Previous workspace library** in Library. This opens the earlier documents in their existing interface. Those documents have a separate catalog.
 
 ## Editor and preview ownership
+
+Register each document kind once with `lectureWorkspace.documents.register(kinds, adapter)`. The adapter provides `list`, `create`, `open` and `remove`. Kinds that can appear as Board references also implement `find(refs)`. Library enumerates metadata for browsing. Opening a Board requests just its referenced IDs, grouped by adapter. Folder membership and references use the same typed keys, including existing Canvas IDs with embedded slashes.
+
+After the source write succeeds, its editor calls `documents.saved(doc, pageId)`. Consumers subscribe with `documents.onChange(listener)` and call the returned function to unsubscribe. Library deletion publishes only after the editor and folder store finish. Events run in the current workspace. The preview service uses `KeyedTaskQueue` to replace pending work for the same key, run different keys independently and suppress publication from cancelled or superseded tasks. Durable preview copies are available again after restart.
 
 `DocumentPage` owns the editor lifetime and header bindings. `BoardPage` extends it with a camera, input arbitration and paper configuration. Canvas supplies ink, ruler and selection handlers. Board supplies reference-card movement and links. One finger or a pen operates the active tool or card. Two fingers take over navigation. Space-drag, middle-button drag, wheel pan and pointer-anchored pinch use the same camera in both editors. Note and HTML use the document page. PDF adds its reader zoom independently.
 
@@ -87,8 +92,64 @@ For the official Xiaomi Pencil Engine integration, supply the SDK AAR and the Ap
 
 ## GitHub builds and releases
 
-Pull requests and pushes to `main` run the browser regression suite, Android lint and unit tests, and Windows desktop tests. The Actions run provides a Windows x64 portable ZIP and Android build artifacts, including an installable debug APK.
+The proposed [development roadmap](#development-roadmap) lists the additional device and release checks planned for the workspace.
+
+Pull requests and pushes to `main` run browser regressions, Android and Windows tests, and a dedicated Canvas jitter job. Actions launches the extracted Windows portable app and installs the Android APK on an emulator. Both smoke tests reopen saved work after a restart. Release tags also exercise upgrades from the previous public packages before publishing.
 
 To publish a version, update `lectureAtlasVersion` in `gradle.properties`, increment the Android `versionCode`, and push a matching tag such as `v0.4.25` on the tested commit. The release job signs the Android release APK, verifies its certificate, and publishes it with the Windows package and `SHA256SUMS` on [GitHub Releases](https://github.com/kittawat-thongpud/Lecture-Atlas/releases).
 
 The tag job uses Actions secrets `ANDROID_KEYSTORE_BASE64` (PKCS12, alias `lecture-atlas`) and `ANDROID_KEYSTORE_PASSWORD`, plus the repository variable `ANDROID_CERT_SHA256` containing the certificate's hexadecimal SHA-256 digest. Keep a recoverable copy of the signing key and password for future Android updates.
+
+## Development roadmap
+
+Android tablets are the primary target. Windows supports the same lecture workflows with mouse, trackpad and keyboard. The shared document registry and preview queue are implemented. The [Actions workflow](.github/workflows/ci.yml) includes installed-app checks and a [paired Canvas jitter benchmark](tests/jitter/README.md).
+
+In the Library, right-click or hold a document or folder and choose **Move to Trash**. Open **Trash** in the sidebar to restore it or delete it permanently. Restoring a folder restores its subtree and the original document IDs used by Board references. If its original parent is gone, the restored item appears at the Library root.
+
+Under **Upload → Library backup…**, choose **Save backup** to download an editable `.atlas` file. Choose **Restore from file** to check the archive and replace the current Library after confirmation. Backups include source documents, folders, attachments and Trash. The app builds fresh previews from the restored sources.
+
+| Stage | Project | What would demonstrate completion |
+| --- | --- | --- |
+| Foundation | UI tests on delivered apps | Install the APK on an Android emulator and launch the extracted portable app on Windows with isolated test data. Create a Canvas, open it from a Board, edit, relaunch and verify both the ink and the reference. An upgrade test starts with a Library from the previous release. |
+| Foundation | UX writing and accessibility | Agree on terms for documents, pages, folders, sources and reference cards. Review empty, busy, success, failure, retry and delete states where they occur. Check accessible names, keyboard focus, touch targets and text fit. Ask a first-time user to remove a card while preserving its source and observe which action they choose. |
+| Foundation | System analysis and diagnostics | Trace an edit from input through durable save, preview generation and Board refresh using document ID, page ID when relevant, and revision. Exercise interrupted writes, rapid edits and restart. The last committed content remains readable and the trace identifies where a failed update stopped. |
+| Foundation | Performance analysis | Reuse the jitter fixtures for a 1,000-stroke Canvas. Add a long PDF and a Board with many references. Measure input-to-visible response, slow frames, save-to-preview delay, memory and reference reads. Record cold and warm results separately. Establish baselines for each host before setting regression thresholds. |
+| Data protection | Trash and restore | Restore a nested folder with its original document IDs and Board references. The confirmation identifies the affected items and distinguishes reversible deletion from permanent deletion. |
+| Data protection | Portable Library backup | Back up an editable Library with ink, PDFs, images, folders, tags and links on Android and restore it on Windows, then repeat in the other direction. Validate archive version and contents before changing the destination. Test a truncated archive and an interrupted import. |
+The six lecture workflows below are implemented in the shared Android and Windows workspace.
+
+1. In Library, open **Search contents** for matches inside Notes, Canvas text and PDF text layers. Each result opens its page. In a Canvas or PDF, **Links and sharing** can index handwriting or a scanned page on demand. Choose English, Thai or Simplified Chinese.
+2. In a PDF or Canvas menu, open **Links and sharing → Save this location**. In a Note, insert the saved location, then tap its link above the text. Back returns to the previous editor position. IDs keep links usable after renaming or moving a document.
+3. **Links and sharing → Backlinks** lists Notes and Board cards that reference the current document. Selecting one opens the citing location.
+4. In the PDF reader, choose **Pen** or **Highlighter** next to the page controls. **Eraser** removes a stroke and **Read** enables text selection. Annotations autosave, update Board previews and export as editable PDF ink over the original pages.
+5. In a Board, choose **Present**, reorder the references and start. **Open source** opens the editor for that step. Back resumes the presentation.
+6. In Library, open **Sync** to pair devices with the same server. Local editing works offline. Independent documents sync independently. Concurrent edits and edit/delete conflicts preserve a document named **(conflict copy)**. A document's **Share and comment** panel creates revocable links with view, comment or, for Note and HTML source, edit permission.
+
+### Running a sync workspace
+
+Run `node sync/server.cjs` with Node.js 22 or later. Set `ATLAS_SYNC_TOKEN` to a new random workspace key of at least 24 characters and `ATLAS_SYNC_DIR` to a persistent directory for this workspace. The default address is `127.0.0.1:8757`. For connections from devices, use a trusted HTTPS reverse proxy or configure `ATLAS_TLS_CERT`, `ATLAS_TLS_KEY`, `ATLAS_SYNC_HOST` and `PORT`. Serve the API and the share viewer at the root of the same origin. Back up the data directory and keep the pairing key private. Each service instance hosts one workspace.
+
+Sync runs while the app is open and online, after saves, on reconnect and periodically for changes from other devices. Note and HTML editors can receive incoming text while open. Canvas, Board and PDF receive remote edits in the Library. PDF and Canvas previews are included in the document transfer. Individual requests support documents up to 100 MiB of JSON, including encoded attachments. The server stores source documents and comments on its disk. Visitors receive access only to the document associated with their share link.
+
+To exercise the installed pair on a Windows development machine, start a disposable Android emulator with the debug APK open. Set `ANDROID_SERIAL`, `ANDROID_HOME` and, if needed, `ATLAS_TEST_OPENSSL` to your OpenSSL executable. Run `node tests/package-smoke/paired-sync.cjs "<path to LectureAtlas.exe>"`. The check creates a temporary loopback HTTPS server and a fresh Windows profile, then edits the same Note in both installed apps.
+
+### Acceptance checks
+
+| Area | Project | Acceptance checks |
+| --- | --- | --- |
+| Finding lecture material | Offline content search | Index typed Notes, Canvas text and the PDF text layer after save. Search results show a snippet and open the matching page. Check that a one-page edit reindexes only that page. Add OCR indexing after measuring accuracy and cost on English, Thai and Chinese samples. |
+| Navigating a lecture | Links to an exact location and backlinks | Link a note to a PDF page or Canvas location. Follow it and return to the same reading position and zoom. Rename or move the source and verify that the link still resolves. List documents that cite the current source. |
+| Working with slides | PDF annotations | Mark up a PDF in the reader, reopen it from a Board card and see the same annotations. Check that the original PDF text remains selectable and that exported annotations land on the correct page. |
+| Presenting a lecture | Board presentation | Build a presentation sequence from existing reference cards. Enter a referenced document, edit it, return to the same presentation step and continue. |
+| Parallel device work | Xiaomi Focus Pen Pro | On a physical Pad 8 Pro record the firmware, reported events and action results for double tap, squeeze and slide. Verify that a single settings tap activates once, and that drawing with the pen and navigating with fingers remain usable. |
+| Later | Cross-device sync and sharing | After backup and stable links, reconcile two offline edits and a concurrent edit/delete. Preserve a recoverable copy and show the user where a conflict needs attention. |
+
+### Proposed checks before publishing
+
+| When | Evidence |
+| --- | --- |
+| Pull request | Run deterministic browser journeys for the changed feature, including an error or cancellation path. Cover tablet and desktop layouts. Keep screenshots, traces and logs for failures. Review the words at the point where the user must choose or recover. |
+| Main or nightly | Exercise the Android WebView and Windows WebView2 host, plus a larger Library, long PDFs and sustained pan and zoom. Compare latency distributions on equivalent runners. Use a fixed device for physical pen and frame-time measurements. |
+| Release tag | Require the functional and packaged-app smoke jobs before publishing. Launch the signed release candidate on Android, verify an upgrade and relaunch, and publish the same checked APK and Windows ZIP. Attach the test summary. A failed critical journey blocks publication. |
+
+For each feature, record the user task, the visible completion state, which component owns the data, how the user recovers from interruption, and the metric most likely to reveal a regression. Functional tests can verify which action runs and what feedback appears. A short task with a first-time user can reveal whether they understood the wording in the first place.

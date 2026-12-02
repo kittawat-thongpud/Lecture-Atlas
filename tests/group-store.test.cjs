@@ -14,10 +14,26 @@ test('shared folders keep concurrent changes and explicit ungrouping across relo
   const storeUrl = 'http://127.0.0.1:' + server.address().port + '/group-store.js';
   async function openStore(page) {
     await page.goto(storeUrl);
+    await page.addScriptTag({ url: new URL('workspace.js', storeUrl).href });
     await page.addScriptTag({ url: storeUrl });
   }
   await Promise.all(pages.map(openStore));
   const [first, second] = pages;
+  const countReads = () => first.evaluate(() => window.folderScans);
+  await first.evaluate(async () => {
+    const getAll = IDBObjectStore.prototype.getAll;
+    window.folderScans = 0;
+    IDBObjectStore.prototype.getAll = function(...args) {
+      if (this.name === 'groups') window.folderScans++;
+      return getAll.apply(this,args);
+    };
+    const snapshot = await lectureGroups.read();
+    snapshot.groups.push({id:'unsaved'});
+    snapshot.assignments.set('stale','value');
+    const repeat = await lectureGroups.read();
+    if (repeat.groups.length || repeat.assignments.size) throw Error('Mutated the cached snapshot');
+  });
+  assert.equal(await countReads(),1);
   const creations = await Promise.allSettled([
     first.evaluate(() => lectureGroups.create(' Algebra  I ', 'pdf')),
     second.evaluate(() => lectureGroups.create('Ａlgebra   i', 'note'))
@@ -25,6 +41,12 @@ test('shared folders keep concurrent changes and explicit ungrouping across relo
   assert.equal(creations.filter(result => result.status === 'fulfilled').length, 1);
   assert.match(creations.find(result => result.status === 'rejected').reason.message, /already exists/);
   const shared = creations.find(result => result.status === 'fulfilled').value;
+  assert.equal(await first.evaluate(async()=>(await lectureGroups.read()).groups[0].id),shared);
+  const scansAfterCreation = await countReads();
+  await second.evaluate(id=>lectureGroups.update(id,{name:'Shared algebra'}),shared);
+  assert.equal(await first.evaluate(async()=>(await lectureGroups.read()).groups[0].name),'Shared algebra');
+  assert.equal(await countReads(),scansAfterCreation+1);
+  await second.evaluate(id=>lectureGroups.update(id,{name:'Algebra I'}),shared);
   const loose = await first.evaluate(() => lectureGroups.create('Ungroup later'));
   await Promise.all([
     first.evaluate(id => lectureGroups.assign('html', 'same-id', id), shared),

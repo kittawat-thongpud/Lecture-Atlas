@@ -88,7 +88,7 @@ internal class DocumentOutput(private val activity: ComponentActivity) {
     private fun begin(id: String, action: String, msg: JSONObject) {
         check(pending == null && pickerId == null) { "Finish the current export first." }
         val mime = msg.getString("type")
-        require(if (action == "print") mime == "text/html" else mime in setOf("application/pdf", "image/png", "text/html", "text/plain"))
+        require(if (action == "print") mime == "text/html" else mime in setOf("application/pdf", "image/png", "text/html", "text/plain", "application/octet-stream"))
         val size = msg.getLong("size")
         require(size >= 0)
         val paper = msg.optJSONArray("paper")?.let {

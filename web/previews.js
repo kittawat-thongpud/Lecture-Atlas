@@ -3,13 +3,15 @@
   const formatVersion = 1;
   const excerptLength = 500;
   const syncDelayMs = 180;
+  const editorIdleMs = 900;
   const events = new EventTarget();
   const pending = new Map();
-  const scheduled = new Map();
+  const jobs = new window.lectureWorkspace.KeyedTaskQueue(syncDelayMs,
+    error => console.warn('Preview will retry when requested', error));
   let database;
   function storage() {
     if (!database) database = new Promise((resolve, reject) => {
-      const request = indexedDB.open('lecture-previews', formatVersion);
+      const request = indexedDB.open(window.lectureWorkspace.storageName('lecture-previews'), formatVersion);
       request.onupgradeneeded = () => request.result.createObjectStore('copies');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => { database = null; reject(request.error); };
@@ -42,23 +44,6 @@
     })().finally(() => { if (pending.get(key) === job) pending.delete(key); });
     return job.promise;
   }
-  function schedule(key, work) {
-    clearTimeout(scheduled.get(key)?.timer);
-    const job = { work };
-    scheduled.set(key, job);
-    job.timer = setTimeout(() => flush(key), syncDelayMs);
-  }
-  function flush(key) {
-    const job = scheduled.get(key);
-    if (!job) return;
-    clearTimeout(job.timer);
-    const current = () => scheduled.get(key) === job;
-    job.promise ||= Promise.resolve().then(() => job.work(current))
-      .catch(error => console.warn('Preview will retry when requested', error))
-      .finally(() => { if (current()) scheduled.delete(key); });
-    return job.promise;
-  }
-  const sourceKey = doc => doc.kind + '/' + doc.id;
   function textCopy(doc) { return doc.kind === 'note' ? (doc.body || '').trimStart().slice(0, excerptLength) : doc.body || ''; }
   async function element(doc, references) {
     if (doc.kind === 'map') return doc.preview(references);
@@ -82,16 +67,17 @@
     return image;
   }
   window.lecturePreviews = {
-    copy, schedule, flush, element, textCopy, sourceKey,
+    copy, jobs, element, textCopy, editorIdleMs,
+    schedule(key, render) {
+      const editingCanvas = document.querySelector('#lecture-app-ui').dataset.activeScreen === 'canvas';
+      jobs.schedule(key, render, editingCanvas ? editorIdleMs : syncDelayMs);
+    },
     forget(key) {
-      clearTimeout(scheduled.get(key)?.timer);
-      scheduled.delete(key);
+      jobs.cancel(key);
       pending.delete(key);
       return access(key, null);
     },
-    committed(doc) { events.dispatchEvent(new CustomEvent('commit', { detail: sourceKey(doc) })); },
     published(source, markup) { events.dispatchEvent(new CustomEvent('preview', { detail: { source, markup } })); },
-    onPublished(listener) { events.addEventListener('preview', e => listener(e.detail)); },
-    onCommit(listener) { events.addEventListener('commit', e => listener(e.detail)); }
+    onPublished(listener) { events.addEventListener('preview', e => listener(e.detail)); }
   };
 })();

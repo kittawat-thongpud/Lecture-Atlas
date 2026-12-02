@@ -2,10 +2,11 @@
   'use strict';
 
   const apps = Object.fromEntries(Object.entries(window.lectureTheme.apps).filter(([, app]) => app.create));
-  const draftKey = 'lecture-mini-pending-v1';
+  const draftKey = window.lectureWorkspace.storageName('lecture-mini-pending-v1');
   const searchKey = value => String(value || '').normalize('NFKC').trim().toLocaleLowerCase();
   const tagName = value => value.trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ');
   const pending = new Map();
+  const catalogReads = new window.lectureWorkspace.CatalogReadCache('documents');
   const tagNames = new Map();
   let database;
   let revision = 0;
@@ -38,7 +39,7 @@
 
   function db() {
     if (database) return database;
-    const request = indexedDB.open('lecture-mini-library', 2);
+    const request = indexedDB.open(window.lectureWorkspace.storageName('lecture-mini-library'), 2);
     const blocked = new Promise((_, reject) => {
       request.onblocked = () => {
         const error = new Error('Close other Lecture Atlas windows to update your Library.');
@@ -69,7 +70,7 @@
       };
       request.onsuccess = () => {
         const connection = request.result;
-        connection.onversionchange = () => { connection.close(); database = null; };
+        connection.onversionchange = () => { connection.close(); database = null; catalogReads.invalidate(); };
         resolve(connection);
       };
       request.onerror = () => { database = null; reject(request.error); };
@@ -95,8 +96,9 @@
       const text = doc.kind === 'html' || doc.kind === 'note';
       if (file || text) tables.push('files');
       const tx = connection.transaction(tables, 'readwrite');
+      catalogReads.writing(tx);
       tx.oncomplete = () => {
-        window.lecturePreviews.committed(doc);
+        window.lectureWorkspace.documents.saved(doc);
         if (file && doc.kind === 'pdf') pdfThumbnail(doc.id).catch(() => {});
         resolve();
       };
@@ -143,12 +145,12 @@
   async function catalog(kind) {
     await prepare();
     const connection = await db();
-    const rows = await new Promise((resolve, reject) => {
+    const rows = await catalogReads.read(kind || 'all', () => new Promise((resolve, reject) => {
       const table = connection.transaction('catalog').objectStore('catalog');
       const request = kind ? table.index('kind').getAll(kind) : table.getAll();
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
-    });
+    }));
     const records = new Map(rows.map(record => [record.id, record]));
     for (const [id, doc] of pending) {
       if (!kind || kind === doc.kind) records.set(id, card(doc));
@@ -159,6 +161,22 @@
   function status(message) {
     const node = screen()?.querySelector('[role="status"]');
     if (node) node.textContent = message;
+  }
+
+  // Read just the metadata of the referenced documents in one transaction.
+  async function findCards(refs) {
+    await prepare();
+    const connection = await db();
+    return new Promise((resolve, reject) => {
+      const tx = connection.transaction('catalog');
+      const table = tx.objectStore('catalog');
+      const requests = refs.map(ref => table.get(ref.id));
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => resolve(refs.flatMap(({kind}, i) => {
+        const record = requests[i].result;
+        return record?.kind === kind ? [record] : [];
+      }));
+    });
   }
 
   const writing = new Map();
@@ -186,6 +204,7 @@
     const connection = await db();
     await new Promise((resolve, reject) => {
       const tx = connection.transaction(['documents', 'catalog', 'files'], 'readwrite');
+      catalogReads.writing(tx);
       const files = tx.objectStore('files');
       tx.objectStore('documents').delete(id);
       tx.objectStore('catalog').delete(id);
@@ -207,7 +226,7 @@
   }
 
   function snapshot(doc) {
-    return { title: doc.title, tags: [...doc.tags], ...(doc.kind === 'pdf' ? { page: doc.page } : { body: doc.body }) };
+    return { title: doc.title, tags: [...doc.tags], ...(doc.kind === 'pdf' ? { page: doc.page, ink:doc.ink || {} } : { body: doc.body }) };
   }
   function update(doc, patch) {
     Object.assign(doc, patch);
@@ -306,7 +325,7 @@
     return revision;
   }
 
-  async function open(kind, id, origin = 'library') {
+  async function open(kind, id, origin = 'library', at = {}) {
     if (!Object.hasOwn(apps, kind)) return;
     if (!id) return window.lectureCatalog.open(kind);
     const ticket = start({ kind, origin });
@@ -315,7 +334,7 @@
       const doc = pending.get(id) || await read('documents', id);
       if (ticket !== revision) return;
       if (!doc || doc.kind !== kind) throw Error('Document unavailable');
-      edit({ ...doc, tags: [...doc.tags] }, origin);
+      edit({ ...doc, tags: [...doc.tags] }, origin, undefined, undefined, at.zoom || 1, at);
     } catch {
       if (ticket === revision) failed('Couldn’t open this document.', kind);
     }
@@ -396,7 +415,7 @@
       if (kind !== 'pdf') return new Blob([body], {type:kind === 'note' ? 'text/plain' : 'text/html'});
       const original = await read('files', id);
       if (!original) throw Error('The original PDF is missing from the Library.');
-      return original.slice(0, original.size, 'application/pdf');
+      return window.lecturePdfInk.exportFile(original,doc.ink);
     }
     return {
       kind, title, file, count: doc.pages || 1, current: doc.page || 1,
@@ -423,7 +442,7 @@
     };
   }
 
-  function edit(doc, origin, pdf, history = window.lectureUI.editHistory(snapshot(doc)), zoom = 1) {
+  function edit(doc, origin, pdf, history = window.lectureUI.editHistory(snapshot(doc)), zoom = 1, at = {}) {
     const ticket = start({ kind: doc.kind, origin, doc, history });
     const bar = view.page.editorBar({
       title: doc.title, titleLabel: 'Document title', back, history, output: () => documentOutput(doc),
@@ -437,12 +456,17 @@
     view.bar = bar;
     screen().append(bar.head, element('p', { role: 'status', class: 'lm-status le-status' }, 'Saved'));
     if (doc.kind === 'pdf') {
-      setupPdf(doc, pdf, ticket);
+      setupPdf(doc, pdf, ticket, at, zoom);
       screen().append(window.lectureUI.zoomControls(zoom, value => {
         zoom = value;
         screen().querySelector('.lm-pdf').style.setProperty('--editor-zoom', value);
       }));
-    } else setupText(doc);
+    } else {
+      setupText(doc);
+      const area = screen().querySelector('.lm-body');
+      if (at.offset !== undefined) { area.focus(); area.setSelectionRange(at.offset, at.offset + (at.length || 0)); }
+      if (at.scroll !== undefined) area.scrollTop = at.scroll;
+    }
   }
 
   function setupText(doc) {
@@ -481,7 +505,13 @@
       stage.append(preview);
       previewPanel.append(previewHeader, stage);
       panel.append(sourcePanel, previewPanel);
-    } else panel.append(area);
+    } else {
+      const links = element('div', {class:'atlas-note-links'});
+      const refresh = () => window.lectureLinks.renderNote(links,area.value);
+      area.addEventListener('input',refresh);
+      refresh();
+      panel.append(links,area);
+    }
     area.addEventListener('input', () => {
       update(doc, { body: area.value });
       if (preview) {
@@ -492,7 +522,7 @@
     screen().append(panel);
   }
 
-  function setupPdf(doc, initial, ticket) {
+  function setupPdf(doc, initial, ticket, at, zoom) {
     const pane = element('div', { class: 'lm-pdf' });
     const bar = element('div', { class: 'lm-pager', role: 'group', 'aria-label': 'PDF navigation' });
     const prev = button('Previous', 'lui-quiet', () => changePage(page - 1));
@@ -500,13 +530,22 @@
     const label = element('span', { 'aria-live': 'polite' });
     const sheet = element('div', { class: 'lm-pdf-sheet' });
     const canvas = element('canvas', { 'aria-label': 'PDF page' });
-    sheet.append(canvas);
+    const textLayer = element('div',{class:'atlas-pdf-text'});
+    sheet.append(canvas,textLayer);
     bar.append(prev, label, next);
     pane.append(bar, sheet);
     screen().append(pane);
     let documentPdf = initial;
-    let page = doc.page || 1;
-    let renderTask, drawVersion = 0, width = 0;
+    let page = at.page || doc.page || 1;
+    let restoreScroll = true;
+    pane.style.setProperty('--editor-zoom',zoom);
+    const overlay = window.lecturePdfInk.editor(sheet,bar,(stroke,removeId) => {
+      const previous=doc.ink?.[page] || [];
+      const ink = {...doc.ink, [page]:stroke ? [...previous,stroke] : previous.filter(s=>s.id!==removeId)};
+      update(doc,{ink});
+      return ink[page];
+    });
+    let textTask, renderTask, drawVersion = 0, width = 0;
     prev.disabled = next.disabled = true;
     async function render() {
       if (!documentPdf || ticket !== revision) return;
@@ -531,12 +570,24 @@
         canvas.width = output.width;
         canvas.height = output.height;
         canvas.getContext('2d').drawImage(output, 0, 0);
+        overlay.page(natural, doc.ink?.[page] || []);
+        textTask?.cancel();
+        const textHost = element('div',{class:'atlas-text-content'});
+        const textView = pdfPage.getViewport({scale:displayWidth/natural.width});
+        textHost.style.setProperty('--scale-factor',textView.scale);
+        textLayer.replaceChildren(textHost);
+        const api = await window.lectureLoadPdfJs();
+        if (ticket !== revision || currentDraw !== drawVersion) return;
+        textTask = new api.TextLayer({textContentSource:pdfPage.streamTextContent(),container:textHost,viewport:textView});
+        textTask.render().catch(() => {});
+        if (restoreScroll) { restoreScroll = false; pane.scrollTo(at.left || 0,at.scroll || 0); }
       } catch (error) {
         if (ticket === revision && currentDraw === drawVersion && error.name !== 'RenderingCancelledException') status('Couldn’t draw this page.');
       }
     }
     function changePage(number) {
       if (!documentPdf || number < 1 || number > documentPdf.numPages) return;
+      overlay.reset();
       page = number;
       update(doc, { page });
       render();
@@ -551,7 +602,7 @@
       if (action === 'slideUp') changePage(page - 1);
       if (action === 'slideDown') changePage(page + 1);
     });
-    pdfCleanup = () => { unbindPen(); observer.disconnect(); renderTask?.cancel(); documentPdf?.destroy().catch(() => {}); };
+    pdfCleanup = () => { unbindPen(); observer.disconnect(); renderTask?.cancel(); textTask?.cancel(); overlay.reset(); documentPdf?.destroy().catch(() => {}); };
     (async () => {
       try {
         if (!documentPdf) {
@@ -561,6 +612,7 @@
           if (ticket !== revision) { await documentPdf.destroy(); return; }
         }
         page = Math.min(Math.max(1, page), documentPdf.numPages);
+        doc.page = page;
         render();
       } catch {
         if (ticket === revision) status('Couldn’t open this PDF on this device.');
@@ -570,6 +622,7 @@
 
   function back() {
     if (!view || screen().hidden) return false;
+    if (window.lectureLinks.back()) return true;
     window.lectureShowScreen(view.origin === 'map' ? 'map' : 'library');
     return true;
   }
@@ -589,7 +642,11 @@
     if (pendingThumbnails.has(key)) return pendingThumbnails.get(key);
     const job = thumbnailQueue.then(async () => {
       const saved = await read('files', key);
-      if (saved) return saved;
+      const record = pending.get(id) || await read('documents',id);
+      const strokes = record?.ink?.[number] || [];
+      const revision = strokes.map(s => s.id).join(',');
+      if (typeof saved === 'string' && !revision) return saved;
+      if (saved && typeof saved === 'object' && saved.revision === revision) return saved.image;
       clearTimeout(thumbnailIdle);
       if (thumbnailDocument?.id !== id) {
         await releaseThumbnailDocument();
@@ -605,13 +662,14 @@
         canvas.width = Math.max(1, Math.ceil(viewport.width));
         canvas.height = Math.max(1, Math.ceil(viewport.height));
         await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        window.lecturePdfInk.paint(canvas.getContext('2d'),viewport,strokes);
         page.cleanup();
         const image = canvas.toDataURL('image/png');
         const connection = await db();
         await new Promise((resolve, reject) => {
           const tx = connection.transaction(['documents', 'files'], 'readwrite');
           const exists = tx.objectStore('documents').getKey(id);
-          exists.onsuccess = () => { if (exists.result !== undefined) tx.objectStore('files').put(image, key); };
+          exists.onsuccess = () => { if (exists.result !== undefined) tx.objectStore('files').put(revision ? {revision,image} : image, key); };
           tx.oncomplete = resolve;
           tx.onabort = () => reject(tx.error);
         });
@@ -623,8 +681,6 @@
     return job;
   }
   async function previewBody(id) {
-    const draft = pending.get(id);
-    if (draft) return window.lecturePreviews.textCopy(draft);
     const saved = await read('files', 'text-preview/' + id);
     if (saved !== undefined) return saved;
     // Upgrade older files once. New previews are committed with their source.
@@ -642,6 +698,43 @@
       tx.onabort = () => reject(tx.error);
     });
   }
-  async function noteBody(id) { return (pending.get(id) || await read('documents', id))?.body || ''; }
-  window.lectureMiniApps = { open, create, close, back, catalog, documents, remove, tagEditor, pdfThumbnail, previewBody, noteBody };
+  async function noteBody(id) { return (await read('documents', id))?.body || ''; }
+  async function whenSaved() {
+    await prepare();
+    await Promise.all([...pending.keys()].map(flush));
+    if (pending.size) throw Error('Save the pending document edits before backing up.');
+  }
+  window.lectureMiniApps = {
+    async importBundle({id,kind,title,data,file}) {
+      await prepare();
+      const blob = file ? await (await fetch(file)).blob() : undefined;
+      await persist({...data,id,kind,title},blob);
+    },
+    record: id => pending.get(id) || read('documents',id),
+    file: id => read('files',id),
+    readPdf,
+    output:documentOutput,
+    applyRemoteText(id,data) {
+      const doc=view?.doc;
+      if (!doc || doc.id!==id || !['note','html'].includes(doc.kind) || pending.has(id)) return false;
+      const area=screen().querySelector('.lm-body'), start=area.selectionStart,end=area.selectionEnd,scroll=area.scrollTop;
+      const fresh={...data,id,title:data.title};
+      edit(fresh,view.origin,undefined,undefined,1,{offset:start,length:end-start,scroll});
+      return true;
+    },
+    location() {
+      if (!view?.doc) return;
+      const {kind,id,title,page} = view.doc;
+      const area = screen().querySelector('.lm-body'), pane = screen().querySelector('.lm-pdf');
+      return {kind,id,title,at:area ? {offset:area.selectionStart,length:area.selectionEnd-area.selectionStart,scroll:area.scrollTop}
+        : {page,zoom:Number(pane?.style.getPropertyValue('--editor-zoom')) || 1,scroll:pane?.scrollTop,left:pane?.scrollLeft}};
+    },
+    open, create, close, back, catalog, documents, remove, tagEditor, pdfThumbnail, previewBody, noteBody, whenSaved };
+  window.lectureWorkspace.documents.register(Object.keys(apps), {
+    referenceable: true, list: catalog, find: findCards, create, open: (doc, origin) => open(doc.kind, doc.id, origin, doc.at),
+    async remove(id, kind) {
+      await remove(id);
+      if (kind === 'note') await window.lectureBoardReference.forgetNote(id);
+    }
+  });
 })();

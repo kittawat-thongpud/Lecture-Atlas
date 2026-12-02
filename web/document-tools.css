@@ -1,0 +1,29 @@
+#lecture-app-ui .atlas-search-row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+#lecture-app-ui .atlas-search-row .lc-search { flex:1 1 14rem; margin:0; }
+#lecture-app-ui .atlas-dialog { box-sizing:border-box; width:min(34rem,94vw); max-height:84dvh; overflow:auto; }
+#lecture-app-ui .atlas-dialog[open] { display:flex; flex-direction:column; gap:.75rem; }
+#lecture-app-ui .atlas-dialog header, #lecture-app-ui .atlas-order-row, #lecture-app-ui .atlas-stage nav { display:flex; align-items:center; gap:.5rem; }
+#lecture-app-ui .atlas-dialog header h2, #lecture-app-ui .atlas-order-row span { flex:1; }
+#lecture-app-ui .atlas-dialog input, #lecture-app-ui .atlas-dialog select, #lecture-app-ui .atlas-dialog textarea, #lecture-app-ui .lm-pager select { font:inherit; color:var(--ink); background:var(--chrome); padding:.6rem; border:1px solid var(--line); border-radius:.6rem; }
+#lecture-app-ui .atlas-dialog button, #lecture-app-ui .atlas-search-row button, #lecture-app-ui .atlas-stage button, #lecture-app-ui .atlas-note-links button { padding:.55rem .75rem; }
+#lecture-app-ui .atlas-results { display:grid; gap:.25rem; }
+#lecture-app-ui .atlas-results button { text-align:start; overflow-wrap:anywhere; }
+#lecture-app-ui .atlas-note-links { display:flex; align-items:center; gap:.25rem; overflow:auto; }
+#lecture-app-ui .atlas-note-links[hidden] { display:none; }
+#lecture-app-ui .lm-writing:has(.atlas-note-links:not([hidden])) { grid-template-rows:auto minmax(0,1fr); }
+#lecture-app-ui .lm-pdf-sheet { position:relative; }
+#lecture-app-ui .lm-pager { z-index:3; }
+#lecture-app-ui .atlas-pdf-text { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+#lecture-app-ui .atlas-text-content { position:absolute; inset:0; overflow:clip; line-height:1; text-align:initial; text-size-adjust:none; -webkit-text-size-adjust:none; forced-color-adjust:none; transform-origin:0 0; }
+#lecture-app-ui .atlas-text-content :is(span,br) { position:absolute; white-space:pre; color:transparent; transform-origin:0 0; pointer-events:auto; cursor:text; user-select:text; -webkit-user-select:text; }
+#lecture-app-ui .atlas-text-content .markedContent { display:contents; }
+#lecture-app-ui .atlas-text-content span::selection { background:color-mix(in srgb,var(--accent) 40%,transparent); }
+#lecture-app-ui .atlas-text-content[data-main-rotation="90"] { transform:rotate(90deg) translateY(-100%); }
+#lecture-app-ui .atlas-text-content[data-main-rotation="180"] { transform:rotate(180deg) translate(-100%,-100%); }
+#lecture-app-ui .atlas-text-content[data-main-rotation="270"] { transform:rotate(270deg) translateX(-100%); }
+#lecture-app-ui .lm-pdf-sheet .atlas-pdf-ink { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+#lecture-app-ui .atlas-pdf-ink.inking { pointer-events:auto; touch-action:none; cursor:crosshair; }
+#lecture-app-ui .atlas-stage { position:absolute; inset:0; z-index:4; background:var(--main); color:var(--ink); display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:.8rem; padding:clamp(.75rem,3vw,2rem); }
+#lecture-app-ui .atlas-stage nav { justify-content:center; flex-wrap:wrap; }
+#lecture-app-ui .atlas-slide { overflow:auto; display:grid; place-items:center; }
+#lecture-app-ui .atlas-slide :is(img,canvas,iframe,svg) { max-height:100%; max-width:100%; object-fit:contain; }

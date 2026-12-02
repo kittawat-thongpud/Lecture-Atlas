@@ -63,6 +63,9 @@ function lineTensor(line, language) {
     }
     if (path.length > 1) ctx.stroke();
   }
+  return pixelTensor(ctx,width);
+}
+function pixelTensor(ctx,width) {
   const stride = Math.max(minimumWidth, width);
   const plane = stride * inputHeight;
   const values = new Float32Array(3 * plane);
@@ -90,11 +93,52 @@ function readCTC(output, characters) {
   return text.trim();
 }
 
-self.onmessage = async ({data:{language, paths}}) => {
+// Segment horizontal text bands in a flattened PDF page. Work stays on the OCR worker.
+function rasterLines(bitmap) {
+  const source=new OffscreenCanvas(bitmap.width,bitmap.height), ctx=source.getContext('2d',{willReadFrequently:true});
+  ctx.drawImage(bitmap,0,0);bitmap.close();
+  const {width,height}=source, pixels=ctx.getImageData(0,0,width,height).data, lines=[];
+  const darkThreshold=175, maxGap=Math.max(2,Math.round(height/900));
+  let row;
+  for(let y=0;y<height;y++){
+    let left=width,right=-1;
+    for(let x=0;x<width;x++){
+      const i=(y*width+x)*4;
+      if((pixels[i]+pixels[i+1]+pixels[i+2])/3<darkThreshold){left=Math.min(left,x);right=x;}
+    }
+    if(right<=left)continue;
+    if(!row || y-row.bottom>maxGap){row={top:y,bottom:y,left,right,source};lines.push(row);}
+    row.bottom=y;row.left=Math.min(row.left,left);row.right=Math.max(row.right,right);
+  }
+  // Thai vowels and tone marks can occupy a disconnected band above or below a line.
+  const bands=[];
+  for(const line of lines) {
+    const prev=bands.at(-1);
+    if(prev) {
+      const heights=[line.bottom-line.top+1,prev.bottom-prev.top+1], tall=Math.max(...heights);
+      const overlap=Math.min(prev.right,line.right)-Math.max(prev.left,line.left);
+      if(overlap>=0 && Math.min(...heights)<tall*.55 && line.top-prev.bottom<=tall*.45) {
+        prev.bottom=line.bottom;prev.left=Math.min(prev.left,line.left);prev.right=Math.max(prev.right,line.right);
+        continue;
+      }
+    }
+    bands.push(line);
+  }
+  return bands.filter(r=>r.bottom>r.top);
+}
+function rasterTensor(line) {
+  const pad=3,w=line.right-line.left+1,h=line.bottom-line.top+1;
+  const width=Math.max(1,Math.min(maximumWidth,Math.ceil(w*(inputHeight-2*pad)/h)+2*pad));
+  const canvas=new OffscreenCanvas(width,inputHeight),ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,width,inputHeight);
+  ctx.drawImage(line.source,line.left,line.top,w,h,pad,pad,Math.max(1,width-2*pad),inputHeight-2*pad);
+  return pixelTensor(ctx,width);
+}
+self.onmessage = async ({data:{language, paths,bitmap}}) => {
   try {
     if (!languages.has(language)) throw new Error('Choose a supported language.');
-    const lines = linesFromPaths(paths);
-    if (lines.length > maximumLines) throw new Error('Select a smaller block of handwriting.');
+    const lines = bitmap ? rasterLines(bitmap) : linesFromPaths(paths);
+    if (!bitmap && lines.length > maximumLines) throw new Error('Select a smaller block of handwriting.');
     const [session, characters] = await Promise.all([
       ort.InferenceSession.create('./' + language + '.onnx', {executionProviders:['wasm']}),
       fetch('./' + language + '.json').then(response => {
@@ -104,7 +148,7 @@ self.onmessage = async ({data:{language, paths}}) => {
     ]);
     const result = [];
     for (const line of lines) {
-      const input = lineTensor(line, language);
+      const input = bitmap ? rasterTensor(line) : lineTensor(line, language);
       const outputs = await session.run({[session.inputNames[0]]:input});
       const output = outputs[session.outputNames[0]];
       result.push(readCTC(output, characters));

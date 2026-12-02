@@ -419,6 +419,9 @@
   const penOnlyInput = find('#lui-pen-only');
   const penOnlyHelp = find('#lui-pen-only-help');
   const platform = navigator.userAgentData?.platform || navigator.userAgent;
+  // Dense gallery pencil textures stall the Windows compositor. On Android,
+  // a second raster worker competes with the active viewport during a cold open.
+  const windowsInkRendering = /Windows/i.test(platform);
   const android = /\bAndroid\b/i.test(platform) || /\bAndroid\b/i.test(navigator.userAgent);
   // Chrome can report Linux on Android tablets in desktop-site mode.
   const tabletDesktopMode = /\bLinux\b/i.test(platform) && navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
@@ -480,6 +483,7 @@
   const redoButton = find('[data-action="redo-ink"]');
   const boardInk = new Map();
   const savedBoardInk = new Map();
+  const encodedInk = new WeakMap();
   const boardEdits = new Map();
   const boardRedo = new Map();
   const boardImages = new Map();
@@ -571,179 +575,23 @@
   };
   const polygonNames = ['pentagon', 'hexagon', 'heptagon', 'octagon'];
   const { fixedPaper, paperResolution, paintPaperColor, sheetSize } = window.lecturePaper;
-  const pressureCurves = new Map([['light', .65], ['balanced', 1.15], ['firm', 1.8]]);
-  const pencilGrades = new Map([['H', .72], ['HB', 1], ['2B', 1.28]]);
-  const pressureCurve = (response) => pressureCurves.get(response) ?? 1.15;
-  const pencilTextures = new Map();
+  const painter = createInkPainter(() => document.createElement('canvas'), paletteColor);
+  const {setInkStyle, projectInkPoint, drawProjectedSegment, pointBounds, inkNibPadding, paintSegments,
+    brushTaper, pressureCurves, pencilGrades} = painter;
 
-  function pencilTexture(color) {
-    if (pencilTextures.has(color)) return pencilTextures.get(color);
-    const stamp = document.createElement('canvas');
-    const size = 32;
-    stamp.width = stamp.height = size;
-    const context = stamp.getContext('2d');
-    const image = context.createImageData(size, size);
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const radius = Math.hypot((x + .5) / 16 - 1, (y + .5) / 16 - 1);
-        const grain = ((x * 73 ^ y * 151 ^ x * y * 13) & 255) / 255;
-        image.data[(y * size + x) * 4 + 3] = Math.round(255 * Math.max(0, 1 - radius) ** 1.3 * (.15 + .85 * grain));
-      }
-    }
-    context.putImageData(image, 0, 0);
-    context.globalCompositeOperation = 'source-in';
-    context.fillStyle = color;
-    context.fillRect(0, 0, size, size);
-    pencilTextures.set(color, stamp);
-    return stamp;
+  function drawSegment(stroke, from, to) {
+    setInkStyle(stroke, wetInk, darkPaper);
+    drawProjectedSegment(stroke, projectInkPoint(from, canvasSize), projectInkPoint(to, canvasSize), wetInk);
   }
-
-  function paintPencilSegment(context, from, to, stroke) {
-    const texture = pencilTexture(context.strokeStyle);
-    const softness = pencilGrades.get(stroke.grade) ?? 1;
-    const steps = Math.max(1, Math.ceil(distance(from, to) / .95));
-    const angle = Math.atan2(to.y - from.y, to.x - from.x);
-    const alpha = context.globalAlpha;
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const force = from.pressure + (to.pressure - from.pressure) * t;
-      const tilt = (from.tilt || 0) * (1 - t) + (to.tilt || 0) * t;
-      const width = stroke.width * (.76 + .46 * force + .7 * tilt);
-      const height = stroke.width * (.68 + .55 * force + 2.4 * tilt);
-      context.save();
-      context.globalAlpha = alpha * Math.min(1, (.14 + .78 * force ** .9) * softness * (1 - .36 * tilt));
-      context.translate(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
-      context.rotate(angle);
-      context.drawImage(texture, -width / 2, -height / 2, width, height);
-      context.restore();
-    }
-  }
-
-  function paintBroadNib(context, from, to, stroke) {
-    const marker = stroke.tool === 'marker';
-    const baseAngle = Number.isFinite(stroke.angle) ? stroke.angle : (marker ? 78 : 45);
-    const corners = [from, to].flatMap((point) => {
-      const angle = (baseAngle + (point.twist || 0)) * Math.PI / 180;
-      const cos = Math.cos(angle), sin = Math.sin(angle);
-      const force = marker ? 1 : .38 + .85 * point.pressure ** pressureCurve(stroke.response);
-      const length = stroke.width * force / 2;
-      const side = length * (marker ? .25 : .19);
-      return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({
-        x: point.x + u * length * cos - v * side * sin,
-        y: point.y + u * length * sin + v * side * cos
-      }));
-    }).sort((a, b) => a.x - b.x || a.y - b.y);
-    const hull = (points) => {
-      const edge = [];
-      for (const point of points) {
-        while (edge.length > 1) {
-          const a = edge.at(-2);
-          const b = edge.at(-1);
-          if ((b.x - a.x) * (point.y - a.y) > (b.y - a.y) * (point.x - a.x)) break;
-          edge.pop();
-        }
-        edge.push(point);
-      }
-      return edge.slice(0, -1);
-    };
-    const outline = [...hull(corners), ...hull(corners.reverse())];
-    context.beginPath();
-    context.moveTo(outline[0].x, outline[0].y);
-    for (const point of outline.slice(1)) context.lineTo(point.x, point.y);
-    context.closePath();
-    context.fill();
-  }
-
-  function paintBrushSegment(context, from, to, stroke) {
-    const curve = pressureCurve(stroke.response);
-    const radius = (point) => stroke.width * (.06 + .49 * Math.pow(point.pressure, curve));
-    const startRadius = radius(from);
-    const endRadius = radius(to);
-    const length = distance(from, to) || 1;
-    const n = { x: (to.y - from.y) / length, y: (from.x - to.x) / length };
-    context.beginPath();
-    context.moveTo(from.x + n.x * startRadius, from.y + n.y * startRadius);
-    context.lineTo(to.x + n.x * endRadius, to.y + n.y * endRadius);
-    context.lineTo(to.x - n.x * endRadius, to.y - n.y * endRadius);
-    context.lineTo(from.x - n.x * startRadius, from.y - n.y * startRadius);
-    context.closePath();
-    context.moveTo(from.x + startRadius, from.y);
-    context.arc(from.x, from.y, startRadius, 0, Math.PI * 2);
-    context.moveTo(to.x + endRadius, to.y);
-    context.arc(to.x, to.y, endRadius, 0, Math.PI * 2);
-    context.fill();
-  }
-
-  function drawSegment(stroke, from, to, context = wetInk, size = canvasSize, dark = darkPaper) {
-    const { width, height } = size;
-    context.globalCompositeOperation = stroke.tool === 'erase' ? 'destination-out' : 'source-over';
-    context.strokeStyle = paletteColor(stroke.color, dark);
-    context.fillStyle = context.strokeStyle;
-    const start = { ...from, x: from.x * width, y: from.y * height };
-    const end = { ...to, x: to.x * width, y: to.y * height };
-    if (stroke.tool === 'brush') return paintBrushSegment(context, start, end, stroke);
-    if (stroke.tool === 'pencil') return paintPencilSegment(context, start, end, stroke);
-    if (stroke.tool === 'fountain' || stroke.tool === 'marker') return paintBroadNib(context, start, end, stroke);
-    const lineWidth = stroke.width * (stroke.tool === 'pen' && !stroke.monoline ? .45 + (from.pressure + to.pressure) * .55 : 1);
-    context.lineWidth = lineWidth;
-    context.lineCap = 'round';
-    context.beginPath();
-    if (from.x === to.x && from.y === to.y) {
-      context.arc(end.x, end.y, lineWidth / 2, 0, Math.PI * 2);
-      context.fill();
-    } else {
-      context.moveTo(start.x, start.y);
-      context.lineTo(end.x, end.y);
-      context.stroke();
-    }
-  }
-
   function clearWetInk() {
     wetInk.clearRect(0, 0, canvasSize.width, canvasSize.height);
   }
 
   const layerFor = (stroke) => stroke.tool === 'marker' ? highlightInk : ink;
-  // Includes the diagonal radius of the widest tilted pencil stamp.
-  const inkNibPadding = 2.25;
-
   function mergeWetInk(stroke, layer = layerFor(stroke), scratch = wetInk, size = canvasSize) {
-    // Scratch and destination share the viewport transform. Only composite pixels
-    // the stroke could cover, including a tilted pencil nib and antialiasing.
-    const canvas = scratch.canvas;
-    let x = 0, y = 0, right = canvas.width, bottom = canvas.height;
-    if (!stroke.object && stroke.points.length) {
-      const bounds = pointBounds(stroke.points);
-      const transform = scratch.getTransform();
-      const pad = stroke.width * inkNibPadding;
-      x = Math.max(0, Math.floor((bounds.left * size.width - pad) * transform.a + transform.e) - 2);
-      y = Math.max(0, Math.floor((bounds.top * size.height - pad) * transform.d + transform.f) - 2);
-      right = Math.min(right, Math.ceil((bounds.right * size.width + pad) * transform.a + transform.e) + 2);
-      bottom = Math.min(bottom, Math.ceil((bounds.bottom * size.height + pad) * transform.d + transform.f) + 2);
-    }
-    const width = right - x, height = bottom - y;
-    if (width <= 0 || height <= 0) return;
-    layer.save();
-    layer.resetTransform();
-    layer.globalCompositeOperation = 'source-over';
-    layer.globalAlpha = stroke.opacity / 100;
-    layer.drawImage(canvas, x, y, width, height, x, y, width, height);
-    layer.restore();
-    scratch.save();
-    scratch.resetTransform();
-    scratch.clearRect(x, y, width, height);
-    scratch.restore();
+    painter.composite(stroke, layer, scratch, size);
   }
 
-  function pointBounds(points) {
-    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-    for (const { x, y } of points) {
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      top = Math.min(top, y);
-      bottom = Math.max(bottom, y);
-    }
-    return { left, right, top, bottom, width: right - left, height: bottom - top };
-  }
 
   function distanceToSegment(point, start, end) {
     const dx = end.x - start.x;
@@ -1328,42 +1176,6 @@
     context.restore();
   }
 
-  function brushTaper(stroke, size) {
-    const distances = [0];
-    const points = stroke.points;
-    for (let i = 1; i < points.length; i++) {
-      distances.push(distances.at(-1) + Math.hypot((points[i].x - points[i - 1].x) * size.width, (points[i].y - points[i - 1].y) * size.height));
-    }
-    const end = distances.at(-1);
-    const span = Math.min(stroke.width * 1.35, end / 3);
-    if (!span) return points;
-    const stops = [span / 2, span, end - span, end - span / 2];
-    const taperAt = (point, at) => ({
-      ...point, pressure: point.pressure * (.08 + .92 * Math.min(1, Math.min(at, end - at) / span) ** .8)
-    });
-    const tapered = [taperAt(points[0], 0)];
-    for (let i = 1; i < points.length; i++) {
-      const from = points[i - 1], to = points[i];
-      for (const at of stops) {
-        if (at <= distances[i - 1] || at >= distances[i]) continue;
-        const t = (at - distances[i - 1]) / (distances[i] - distances[i - 1]);
-        tapered.push(taperAt({
-          x: from.x + (to.x - from.x) * t,
-          y: from.y + (to.y - from.y) * t,
-          pressure: from.pressure + (to.pressure - from.pressure) * t
-        }, at));
-      }
-      tapered.push(taperAt(to, distances[i]));
-    }
-    return tapered;
-  }
-
-  function paintSegments(stroke, context, size = canvasSize, dark = darkPaper) {
-    const points = stroke.tool === 'brush' && stroke.taper && !stroke.shape ? brushTaper(stroke, size) : stroke.points;
-    drawSegment(stroke, points[0], points[0], context, size, dark);
-    for (let i = 1; i < points.length; i++) drawSegment(stroke, points[i - 1], points[i], context, size, dark);
-  }
-
   function paintStroke(stroke, context = wetInk, legacyCuts = [], size = canvasSize, dark = darkPaper) {
     if (stroke.tool === 'lasso') {
       const interval = Math.max(1, Math.ceil(stroke.points.length / 180));
@@ -1514,32 +1326,118 @@
     return true;
   }
 
+  const replayCache = new InkReplayCache();
+  const viewportRenderer = new InkViewportRenderer();
+  let viewportJob, displayedPage, displayedDark, displayedRegion, coverImage;
+  function measureInkViewport() {
+    const target = InkViewport.measure(world,surface);
+    if (viewportJob?.page === deck.current && viewportJob.dark === darkPaper &&
+        InkViewport.covers(viewportJob.region,target)) return viewportJob.region;
+    if (rasterKey && displayedPage === deck.current && displayedDark === darkPaper &&
+        InkViewport.covers(displayedRegion,target)) return displayedRegion;
+    return target;
+  }
+  function stopViewportJob(keepCover = false) {
+    viewportRenderer.cancel();
+    if (viewportJob?.images) for (const bitmap of viewportJob.images) bitmap.close();
+    viewportJob = null;
+    if (!keepCover) { coverImage?.remove(); coverImage = null; }
+    delete inkCanvas.dataset.replaying;
+  }
+  function applyRaster(region) {
+    for (const layer of [ink, highlightInk, wetInk]) InkViewport.apply(layer, region);
+    rasterKey = region.key;
+    displayedPage = deck.current; displayedDark = darkPaper; displayedRegion = region;
+  }
+  function publishViewport(job) {
+    if (viewportJob !== job || !job.images || activeStroke) return;
+    const region = measureInkViewport(), entries = history();
+    if (!region || deck.current !== job.page || darkPaper !== job.dark ||
+        !job.prefix.every((s,i) => entries[i] === s)) {
+      stopViewportJob();
+      if (screen === 'canvas') redrawInk(region,true);
+      return;
+    }
+    // A gesture can advance while the worker paints. The bitmap remains in
+    // paper coordinates. Use it only where its region covers the current view.
+    const painted = job.region;
+    const overlaps = painted.left < region.left+region.width && painted.left+painted.width > region.left &&
+      painted.top < region.top+region.height && painted.top+painted.height > region.top;
+    if (overlaps) {
+      applyRaster(painted);
+      InkReplayCache.draw(job.images,[ink,highlightInk]);
+      replayInk(entries.slice(job.prefix.length),canvasSize,darkPaper,wetInk,layerFor,painted);
+    }
+    if (replayCache.store(job.key,job.prefix,job.images)) job.images = null;
+    stopViewportJob();
+    if (tool === 'lasso') paintSelection();
+    if (painted.key !== region.key) redrawInk(region,true);
+  }
+  function prepareViewport(key,entries,region) {
+    if (viewportJob?.key === key) return true;
+    // Keep one raster in flight. On completion sample the newest camera again;
+    // intermediate wheel/pinch events only update the CSS camera transform.
+    if (viewportRenderer.job && viewportJob?.page === deck.current && viewportJob.dark === darkPaper &&
+        viewportJob.size.width === canvasSize.width && viewportJob.size.height === canvasSize.height) return true;
+    stopViewportJob(displayedPage === deck.current && displayedDark === darkPaper);
+    const job = {key,region,page:deck.current,dark:darkPaper,size:canvasSize};
+    const colors = Object.fromEntries(Object.keys(palette).map(name => [name,paletteColor(name)]));
+    if (!viewportRenderer.request(key,entries,canvasSize,region,colors,(images,prefix) => {
+      if (viewportJob !== job) { for (const image of images) image.close(); return; }
+      job.images = images; job.prefix = prefix;
+      requestAnimationFrame(() => publishViewport(job));
+    },() => redrawInk())) return false;
+    viewportJob = job;
+    inkCanvas.dataset.replaying = '';
+    if (displayedPage !== deck.current || displayedDark !== darkPaper || !rasterKey) {
+      applyRaster(region);
+      const id = CSS.escape(deck.documentId);
+      const image = deck.current === deck.pages[0] && document.querySelector('[data-item-id="' + id + '"] .lc-thumbnail');
+      if (image?.complete && image.naturalWidth) {
+        coverImage = image.cloneNode();
+        coverImage.className = 'lui-ink-cover';
+        inkCanvas.before(coverImage);
+      }
+    }
+    updateHistoryButtons();
+    return true;
+  }
   let rasterKey, rasterFrame, retainedInk;
   function refreshInkViewport() {
     if (rasterFrame != null || screen !== 'canvas') return;
     rasterFrame = requestAnimationFrame(() => {
       rasterFrame = null;
       if (screen !== 'canvas') return;
-      const region = InkViewport.measure(world, surface);
-      if (region && region.key !== rasterKey) redrawInk(region);
+      const region = measureInkViewport();
+      if (region && region.key !== (viewportJob?.region.key ?? rasterKey)) redrawInk(region,true);
       if (deck.continuous) pageStack.refreshViewport();
     });
   }
-  function redrawInk(region = InkViewport.measure(world, surface)) {
+  function redrawInk(region = measureInkViewport(), navigating = false) {
     retainedInk = null;
     const width = world.clientWidth, height = world.clientHeight;
     if (!width || !height) return;
     canvasSize = { width, height };
-    if (!region) { rasterKey = null; return; }
-    rasterKey = region.key;
-    for (const layer of [ink, highlightInk, wetInk]) InkViewport.apply(layer, region);
+    if (!region) { stopViewportJob(); rasterKey = null; return; }
     const edit = selectionTransform?.key === inkKey() ? selectionTransform : null;
     const eraser = activeStroke?.eraser;
     const arrowParts = activeStroke?.hold?.arrowParts;
     const replacements = canvasPropertyEdit?.key === inkKey() && canvasPropertyEdit.replacements;
     const entries = applyEraserChanges(transformedHistory(edit || (replacements && canvasPropertyEdit), history()), eraser);
-    replayInk(entries, canvasSize, darkPaper, wetInk, layerFor, region,
+    const denseNavigation = navigating && !edit && !activeStroke && !replacements && !inlineTextEdit &&
+      InkViewportRenderer.eligible(entries);
+    if (denseNavigation && windowsInkRendering && viewportRenderer.available && !region.reserved) {
+      const nextZoom = window.lecturePages.stepZoom(canvasPage.zoom,1,canvasPage.limits);
+      region = InkViewport.reserveZoom(region,nextZoom/canvasPage.zoom);
+    }
+    const key = inkKey() + ':' + darkPaper + ':' + region.key;
+    if (denseNavigation && !replayCache.match(key,entries) && prepareViewport(key,entries,region)) return;
+    stopViewportJob();
+    applyRaster(region);
+    const paint = strokes => replayInk(strokes, canvasSize, darkPaper, wetInk, layerFor, region,
       stroke => arrowParts?.includes(stroke) || stroke === inlineTextEdit?.item);
+    if (edit || activeStroke || replacements || inlineTextEdit ||
+        !replayCache.replay(key, entries, [ink,highlightInk], paint)) paint(entries);
     if (activeStroke && !eraser) paintStrokePreview(activeStroke);
     else if (tool === 'lasso' && !inlineTextEdit) paintSelection();
     else {
@@ -3442,7 +3340,7 @@
     canvasPage.fitPage();
     const result = await write;
     const saved = result.persisted && sheets.every(({ details }) => result.media.has(details.background.asset));
-    if (saved) window.lecturePreviews.committed({ kind: 'canvas', id: destination.documentId });
+    if (saved) window.lectureWorkspace.documents.saved({ kind: 'canvas', id: destination.documentId });
     else dirtyCanvases.add(destination.key(sheets[0].details));
     if (screen === 'canvas' && deck === destination) boardStatus(saved
       ? `Appended ${sheets.length} ${sheets.length === 1 ? 'page' : 'pages'}`
@@ -3855,6 +3753,7 @@
     else clearWetInk();
     if (inkCanvas.hasPointerCapture(pointerId)) inkCanvas.releasePointerCapture(pointerId);
     delete liveCanvas.dataset.layer;
+    if (viewportJob?.images) publishViewport(viewportJob);
   }
 
   function renderPenMode() {
@@ -4258,6 +4157,7 @@
     if (event.button !== 0 && event.button !== 5) return;
     if (event.button === 0 && tool === 'lasso' && isInsideSelection(event)) return startSelectionMove(event);
     const inputTool = event.button === 5 ? 'erase' : tool === 'ruler' ? 'pen' : tool;
+    if (viewportJob && ['lasso','erase'].includes(inputTool)) redrawInk();
     const { width, opacity, angle, response, grade, taper, mode } = settings[inputTool];
     const color = inkColorFor(inputTool);
     let point = readInkPoint(event, world.getBoundingClientRect());
@@ -4447,6 +4347,8 @@
   function retainInkPositions(previous) {
     const sx = previous.width / world.clientWidth, sy = previous.height / world.clientHeight;
     if (!(sx > 0 && sy > 0) || (sx === 1 && sy === 1)) return;
+    replayCache.clear();
+    stopViewportJob(); viewportRenderer.reset();
     // Edits share strokes and sometimes individual points. Convert each point
     // once so undo, redo and erasure masks stay in the same paper coordinates.
     const points = new Set(), strokes = new Set(history());
@@ -4459,6 +4361,7 @@
       if (entry.edit) collectEdit(entry.edit); else strokes.add(entry.stroke);
     }
     for (const stroke of strokes) {
+      encodedInk.delete(stroke);
       for (const point of stroke.points) points.add(point);
       for (const mask of stroke.erasures || []) for (const point of mask.points) points.add(point);
     }
@@ -4475,7 +4378,7 @@
     renderView();
     if (deck.continuous) alignStackPage();
     if (previousPaperSize) retainInkPositions(previousPaperSize);
-    const region = InkViewport.measure(world, surface);
+    const region = measureInkViewport();
     // The editor keeps its bitmap layers while Library or Board is in front.
     // Reopen that exact page in place only when its paper, content and camera still match.
     if (reopening && retainedInk && region && retainedInk.key === region.key &&
@@ -4484,7 +4387,7 @@
       paintSelection();
       updateHistoryButtons();
       retainedInk = null;
-    } else redrawInk(region);
+    } else redrawInk(region,true);
   }
 
   function updatePageCounter() {
@@ -4512,11 +4415,13 @@
     updatePageCounter();
     hideRecognitionHold();
     renderPaper();
-    redrawInk();
+    redrawInk(undefined,true);
     queuePreferenceSave();
   }
 
   function onScreen(next) {
+    if (next !== 'canvas' && viewportJob) { stopViewportJob(); rasterKey = null; retainedInk = null; }
+    if (next !== 'canvas') viewportRenderer.reset();
     if (next !== 'canvas') imageInput.reset();
     finishInlineText();
     finishInk();
@@ -4552,8 +4457,9 @@
 
   function encodeStrokes(strokes) {
     return strokes.map((stroke) => {
+      if (encodedInk.has(stroke)) return encodedInk.get(stroke);
       const timeOrigin = Math.round(stroke.points[0]?.time);
-      return {
+      const encoded = {
         ...stroke,
         points: encodePoints(stroke.points),
         ...((stroke.tool === 'fountain' || stroke.tool === 'marker') && stroke.points.some(point => point.twist)
@@ -4564,6 +4470,8 @@
           && { timeOrigin, timeSamples: stroke.points.map((point) => Math.round(point.time - timeOrigin)) }),
         ...(stroke.erasures && { erasures: stroke.erasures.map((mask) => ({ ...mask, points: encodePoints(mask.points) })) })
       };
+      encodedInk.set(stroke,encoded);
+      return encoded;
     });
   }
 
@@ -4598,8 +4506,14 @@
         const points = decodePoints(mask.points);
         return points.length ? [{ width: mask.width, points }] : [];
       });
-      return [{ ...data, points, ...(masks.length && { erasures: masks }),
-        ...(stroke.object === 'image' && imageAdjust.valid(imageAdjustment) && { imageAdjustment }) }];
+      const decoded = { ...data, points, ...(masks.length && { erasures: masks }),
+        ...(stroke.object === 'image' && imageAdjust.valid(imageAdjustment) && { imageAdjustment }) };
+      // Plain packed strokes can be reused verbatim on the next save. Other
+      // records go through the normal validated encoder before being memoized.
+      if (!stroke.object && !stroke.erasures && !tiltSamples && !twistSamples && !timeSamples &&
+          timeOrigin === undefined && imageAdjustment === undefined &&
+          points.every((point,i) => Math.round(point.pressure * 255) === stroke.points[i*3+2])) encodedInk.set(decoded,stroke);
+      return [decoded];
     });
   }
 
@@ -4642,7 +4556,7 @@
       }
     }
     const media = [...ids].flatMap((id) => boardImages.has(id) ? [[id, boardImages.get(id).data]] : []);
-    const localJson = media.length ? JSON.stringify({ ...state, media }) : json;
+    const localJson = media.length ? json.slice(0,-1) + ',"media":' + JSON.stringify(media) + '}' : json;
     libraryWrite = libraryWrite.then(async () => {
       let savedLocally = false;
       try {
@@ -4844,12 +4758,13 @@
     setPanel(null);
     renderBoard();
     const id = deck.documentId;
-    const saved = deck.current === deck.first && !deck.first.thumbnail && !deck.first.previewSize
+    const savePage = deck.current === deck.first && !deck.first.thumbnail && !deck.first.previewSize;
+    const saved = savePage
       ? persistCanvasPage(id, deck.current, inkKey(), { width: world.clientWidth, height: world.clientHeight })
       : saveNotebooks();
     saved.then(result => {
-      if (result.persisted) window.lecturePreviews.committed({kind: 'canvas', id});
-      else boardStatus('Couldn’t save the page deletion. Check device storage.');
+      if (!result.persisted) boardStatus('Couldn’t save the page deletion. Check device storage.');
+      else if (!savePage) window.lectureWorkspace.documents.saved({kind: 'canvas', id});
     });
     pagePicker.focus({ preventScroll: true });
   });
@@ -4883,7 +4798,7 @@
     live.textContent = `Canvas renamed to ${name}.`;
     if (!isDraft()) {
       const id = deck.documentId;
-      saveNotebooks().then(result => { if (result.persisted) window.lecturePreviews.committed({kind: 'canvas', id}); });
+      saveNotebooks().then(result => { if (result.persisted) window.lectureWorkspace.documents.saved({kind: 'canvas', id}); });
     }
   }
 
@@ -5148,7 +5063,7 @@
       renderEraserOptions();
       if (openPanel === 'tool') saveNotebooks();
     }
-    if (action === 'leave-board') show(boardOrigin);
+    if (action === 'leave-board' && !window.lectureLinks.back()) show(boardOrigin);
     if (action === 'rename-board' || action === 'menu-rename') openBoardRename();
     if (action === 'cancel-rename') renameDialog.close();
     if (action === 'confirm-rename') renameCurrentBoard();
@@ -5541,6 +5456,7 @@
   const previewLongEdge = 1024;
   const previewRevision = 3;
   const previewSliceMs = 8;
+  const previewHairlineRatio = 180;
   const dirtyCanvases = new Set();
   function markPreviewRevision(details, size) {
     details.previewSize = {width: size.width, height: size.height, scheme: document.documentElement.dataset.scheme};
@@ -5598,8 +5514,14 @@
     layer.width = thumbnail.width; layer.height = thumbnail.height;
     const layerContext = layer.getContext('2d', {willReadFrequently: true});
     layerContext.scale(thumbnail.width / width, thumbnail.height / height);
-    const cuts = subsequentErasures(entries, entries, size);
-    const ordered = [...entries.filter(s => s.tool === 'marker'), ...entries.filter(s => s.tool !== 'marker')];
+    const previewWidth = Math.max(width,height) / previewHairlineRatio;
+    let pending = entries;
+    if (windowsInkRendering && !fullPage && InkViewportRenderer.eligible(entries)) {
+      const colors = Object.fromEntries(Object.keys(palette).map(name => [name,paletteColor(name,dark)]));
+      if (await InkViewportRenderer.drawPreview(ctx,entries,size,colors,previewWidth).catch(() => false)) pending = [];
+    }
+    const cuts = subsequentErasures(pending, pending, size);
+    const ordered = [...pending.filter(s => s.tool === 'marker'), ...pending.filter(s => s.tool !== 'marker')];
     let sliceStart = performance.now();
     for (const stroke of ordered) {
       if (performance.now() - sliceStart >= previewSliceMs) {
@@ -5615,7 +5537,7 @@
       if (stroke.object) paintObject(stroke, target, size, dark);
       else {
         // Retain a continuous hairline at the gallery's display scale.
-        const visible = fullPage ? stroke : { ...stroke, width: Math.max(stroke.width, Math.max(width, height) / 180) };
+        const visible = fullPage ? stroke : { ...stroke, width: Math.max(stroke.width, previewWidth) };
         paintSegments(visible, target, size, dark);
         for (const mask of masks) {
           paintSegments({ ...mask, tool: 'erase', color: 'Graphite' }, layerContext, size, dark);
@@ -5668,7 +5590,7 @@
     }).catch(() => details.thumbnail);
   }
 
-  const canvasSaveDelayMs = 900;
+  const canvasSaveDelayMs = window.lecturePreviews.editorIdleMs;
   let preferenceTimer;
   function queuePreferenceSave() {
     clearTimeout(preferenceTimer);
@@ -5680,25 +5602,32 @@
     preferenceTimer = null;
     saveNotebooks();
   }
-  let canvasSaveTimer;
+  let canvasSaveTimer, nextCanvasSaveAt = 0;
   function queueCanvasSave(key) {
     retainedInk = null;
     if (isDraft() || key !== inkKey()) return;
     dirtyCanvases.add(key);
-    clearTimeout(canvasSaveTimer);
+    if (canvasSaveTimer !== undefined) return;
     canvasSaveTimer = setTimeout(() => {
+      canvasSaveTimer = undefined;
       if (screen !== 'canvas' || key !== inkKey()) return;
-      if (activeStroke || selectionTransform || inlineTextEdit) { queueCanvasSave(key); return; }
+      if (activeStroke || selectionTransform || inlineTextEdit) {
+        nextCanvasSaveAt = performance.now() + canvasSaveDelayMs;
+        queueCanvasSave(key);
+        return;
+      }
       persistVisibleCanvas();
-    }, canvasSaveDelayMs);
+    }, Math.max(0,nextCanvasSaveAt-performance.now()));
   }
   function persistVisibleCanvas() {
     clearTimeout(canvasSaveTimer);
+    canvasSaveTimer = undefined;
     finishInlineText();
     finishInk();
     if (isDraft() || screen !== 'canvas') return;
     const id = inkKey();
     if (!dirtyCanvases.delete(id)) return libraryWrite;
+    nextCanvasSaveAt = performance.now() + canvasSaveDelayMs;
     return persistCanvasPage(deck.documentId, deck.current, id, { width: world.clientWidth, height: world.clientHeight });
   }
   function persistCanvasPage(documentId, details, id, size) {
@@ -5712,12 +5641,10 @@
     return saveNotebooks().then(result => {
       if (deletedPages.has(details) || details.previewVersion !== version) return result;
       if (result.persisted) {
+        window.lectureWorkspace.documents.saved({kind: 'canvas', id: documentId}, id);
         window.lecturePreviews.schedule('canvas-page/' + id, async current => {
           if (!current() || deletedPages.has(details) || details.previewVersion !== version) return;
           await savedPreview(details, id);
-          if (current() && !deletedPages.has(details) && details.previewVersion === version) {
-            window.lecturePreviews.committed({kind: 'canvas', id: documentId});
-          }
         });
       } else dirtyCanvases.add(id);
       return result;
@@ -5727,12 +5654,14 @@
     if (document.hidden && screen === 'canvas' && !isDraft()) leaveCanvas();
   });
   function leaveCanvas() {
+    if (viewportJob) { stopViewportJob(); rasterKey = null; retainedInk = null; }
     persistVisibleCanvas();
     flushPreferenceSave();
     if (!selectionTransform && !canvasPropertyEdit && !inlineTextEdit && rasterKey) {
       retainedInk = {key: rasterKey, page: deck.current, entries: boardInk.get(inkKey()),
         version: deck.current.previewVersion, dark: darkPaper};
     }
+    return libraryWrite;
   }
 
   function canvasRecord(notebook, index, number) {
@@ -5745,10 +5674,16 @@
     const record = {
       kind: 'canvas', id, title: details?.name || 'Canvas ' + number,
       tags: details.tags || [], notebook: notebook.name, createdAt: details.createdAt,
+      pageVersions:pages.map(p => String(p.previewVersion || p.thumbnailRevision || 0)),
+      searchPages: requested => pages.flatMap((page,index) => {
+        if (requested && deck.key(page)!==requested) return [];
+        const pageId = deck.key(page), entries = savedBoardInk.get(pageId) || [];
+        return {page:index+1, pageId, text:entries.map(e => e.object==='text' ? e.text : e.object==='equation' ? e.source : '').filter(t => typeof t === 'string').join('\n')};
+      }),
       pages: pages.length, pageIds: pages.map(page => deck.key(page)), pagePreview, paperSize: number => pages[number - 1]?.page,
       previewVersion: JSON.stringify(pages.map(page => [page.id, page.previewVersion])),
       preview: () => pagePreview(1),
-      open() { notebook.selected = number; openBoard(notebook); }
+      open() { window.lectureWorkspace.documents.open(record); }
     };
     if (section && !/^Group \d+$/i.test(section)) {
       record.legacyGroup = { id: notebook.groups[index].legacyId || notebook.id + '/' + index, name: section };
@@ -5761,11 +5696,19 @@
       group.boards.map(number => canvasRecord(notebook, index, number))));
   }
 
-  async function removeCanvas(id) {
+  function locateCanvas(id) {
     const split = id.lastIndexOf('/');
     const notebook = notebooks.find(book => book.id === id.slice(0, split));
     const number = Number(id.slice(split + 1));
-    if (!notebook?.groups.some(group => group.boards.includes(number))) return;
+    const index = notebook?.groups.findIndex(group => group.boards.includes(number)) ?? -1;
+    return index >= 0 ? {notebook, index, number} : null;
+  }
+  async function removeCanvas(id) {
+    const target = locateCanvas(id);
+    if (!target) return;
+    replayCache.clear();
+    stopViewportJob(); viewportRenderer.reset();
+    const {notebook, number} = target;
     const removed = new CanvasPages(notebook, number);
     const pages = removed.pages;
     const keys = pages.map(page => removed.key(page));
@@ -5820,8 +5763,49 @@
       }
     };
   }
+  const linksButton = document.createElement('button');
+  linksButton.className = 'lui-quiet';
+  linksButton.append(window.lectureUI.art('library'), 'Links and sharing');
+  linksButton.onclick = () => { setPanel(null); window.lectureLinks.panel(); };
+  boardMenu.lastElementChild.before(linksButton);
   boardMenu.lastElementChild.before(...window.lectureOutput.buttons(canvasOutput, () => setPanel(null)));
   window.lectureCanvas = {
+    async exportBundle({id}) {
+      const {notebook,number} = locateCanvas(id), pages = new CanvasPages(notebook,number);
+      const ink = pages.pages.map(p => savedBoardInk.get(pages.key(p)) || []);
+      const assets = new Set([...pages.pages.map(p => p.background?.asset),...ink.flat().map(s => s.asset)].filter(Boolean));
+      const media = await Promise.all([...assets].map(async asset => [asset,boardImages.get(asset)?.data || await window.lectureCanvasStorage.readPageImage(asset)]));
+      return {data:structuredClone(pages.document),ink,media};
+    },
+    async importBundle({id,title,data,ink,media}) {
+      const split=id.lastIndexOf('/'), bookId=id.slice(0,split), number=Number(id.slice(split+1));
+      if (split<1 || !Number.isSafeInteger(number) || number<1 || !Array.isArray(ink)) throw Error('Invalid Canvas document.');
+      let book=notebooks.find(item => item.id===bookId);
+      if (!book) {book=makeNotebook(bookId,title);book.groups[0].boards=[number];book.selected=number;notebooks.push(book);}
+      else if (!book.groups.some(g => g.boards.includes(number))) book.groups[0].boards.push(number);
+      book.details ||= {}; book.details[number]={...data,name:title};
+      restoreBoardImages(media);
+      const pages=new CanvasPages(book,number);
+      pages.pages.forEach((p,i) => {
+        const key=pages.key(p), entries=ink[i] || [];
+        savedBoardInk.set(key,entries);boardInk.set(key,decodeStrokes(entries));
+        boardRedo.delete(key);boardEdits.delete(key);
+      });
+      const saved=await saveNotebooks();if (!saved.persisted) throw Error('Could not save the synced Canvas.');
+      window.lectureWorkspace.documents.saved({kind:'canvas',id});
+    },
+    handwriting() {
+      const entries = history(), sources = entries.filter(s => !s.object && !['marker','erase'].includes(s.tool) && s.opacity !== 0 && s.points?.length);
+      const masks = subsequentErasures(entries,sources);
+      return sources.flatMap(s => visibleInkPaths(s,masks.get(s)));
+    },
+    location() {
+      if (!deck) return;
+      const paper=world.getBoundingClientRect(), view=surface.getBoundingClientRect();
+      return {kind:'canvas',id:deck.documentId,title:deck.document.name,at:{pageId:deck.key(),page:deck.pages.indexOf(deck.current)+1,
+        zoom:canvasPage.zoom,focusX:(view.left+view.width/2-paper.left)/paper.width,focusY:(view.top+view.height/2-paper.top)/paper.height}};
+    },
+    whenSaved: () => libraryWrite,
     onScreen, catalog: canvasCatalog, leave: leaveCanvas, remove: removeCanvas,
     async create(folderId = null) {
       const originScope = window.lectureCatalog.scope;
@@ -5838,17 +5822,46 @@
         if (folderId) await window.lectureGroups.unassign('canvas', notebook.id + '/1');
         throw new Error('Couldn’t create the canvas. Check device storage.');
       }
+      window.lectureWorkspace.documents.saved({kind: 'canvas', id: notebook.id + '/1'});
       if (screen === 'library' && window.lectureCatalog.scope === originScope && window.lectureCatalog.folderId === folderId) openBoard(notebook);
     },
     back() {
       if (inlineTextEdit) finishInlineText();
       else if (openPanel) setPanel(null);
       else if (selectedStrokes.length) clearBoardSelection();
-      else show(boardOrigin);
+      else if (!window.lectureLinks.back()) show(boardOrigin);
       return true;
     }
   };
   renderPenMode();
   window.lectureCanvas.ready = restoreNotebooks(window.openai?.widgetState, true);
+  window.lectureWorkspace.documents.register(['canvas'], {
+    referenceable: true,
+    async list() { await window.lectureCanvas.ready; return canvasCatalog(); },
+    async find(refs) {
+      await window.lectureCanvas.ready;
+      return refs.flatMap(({id}) => {
+        const target = locateCanvas(id);
+        return target ? [canvasRecord(target.notebook, target.index, target.number)] : [];
+      });
+    },
+    create: (_kind, folder) => window.lectureCanvas.create(folder),
+    open({id, at}) {
+      const target = locateCanvas(id);
+      if (!target) throw new Error('This Canvas is unavailable.');
+      target.notebook.selected = target.number;
+      openBoard(target.notebook);
+      if (at) {
+        const page = deck.pages.find(p => deck.key(p) === at.pageId) || deck.pages[(at.page || 1)-1];
+        if (page) { deck.select(page); renderBoard(); }
+        if (at.zoom) canvasPage.setZoom(at.zoom);
+        if (Number.isFinite(at.focusX) && Number.isFinite(at.focusY)) {
+          const paper=world.getBoundingClientRect(), view=surface.getBoundingClientRect();
+          canvasPage.panBy(view.left+view.width/2-paper.left-at.focusX*paper.width,view.top+view.height/2-paper.top-at.focusY*paper.height);
+        } else if (Number.isFinite(at.x) && Number.isFinite(at.y)) { Object.assign(canvasPage.pan, {x:at.x,y:at.y}); canvasPage.render(); }
+      }
+    },
+    remove: removeCanvas
+  });
   show('library');
 })();

@@ -11,6 +11,9 @@ const { installProbe } = require('./probe.cjs');
 
 const serial = process.env.JITTER_ANDROID_SERIAL;
 const stress = process.env.JITTER_STRESS === '1';
+const cold = process.env.JITTER_COLD === '1';
+const zoomSweep = process.env.JITTER_ZOOM_SWEEP === '1';
+const strokeTiming = process.env.JITTER_STROKE_TIMING === '1';
 const profiling = process.env.JITTER_PROFILE === '1';
 const nativeInput = process.env.JITTER_NATIVE === '1';
 const rounds = Number(process.env.JITTER_ROUNDS || (stress ? 3 : 30));
@@ -35,10 +38,12 @@ async function main() {
   if (!Number.isInteger(rounds) || rounds < 1 || !['pen','mouse','touch'].includes(input)) throw Error('Invalid test options');
   fs.mkdirSync(path.dirname(out), {recursive:true});
   let browser, device, server;
+  const channel = process.env.LECTURE_BROWSER_CHANNEL || 'msedge';
+  const hostBrowser = process.platform === 'win32' && channel === 'msedge' ? 'Windows Edge' : os.platform() + ' ' + channel;
   const data = { commit:execFileSync('git', ['rev-parse','HEAD'], {cwd:root, encoding:'utf8'}).trim(),
     version:fs.readFileSync(path.join(root, 'gradle.properties'),'utf8').match(/^lectureAtlasVersion=(.+)$/m)[1].trim(),
-    platform:serial ? 'Android WebView' : 'Windows Edge (headless)', input, rounds, warmups, strokes, points,
-    stress, profiling, transport:nativeInput ? 'Android InputManager' : 'Chromium input', serial:serial || null,
+    platform:serial ? 'Android WebView' : hostBrowser + ' (headless)', input, rounds, warmups, strokes, points,
+    stress, cold, zoomSweep, strokeTiming, profiling, transport:nativeInput ? 'Android InputManager' : 'Chromium input', serial:serial || null,
     host:os.cpus()[0].model, startedAt:new Date().toISOString(), samples:[] };
   const save = () => fs.writeFileSync(out, JSON.stringify(data, null, 2));
   try {
@@ -50,7 +55,7 @@ async function main() {
       const view = await device.webView({pkg:'com.lectureboard.workspace', timeout:15000});
       page = await view.page();
     } else {
-      server = createPreviewServer();
+      server = createPreviewServer(process.env.JITTER_WEB_ROOT);
       await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
       browser = await chromium.launch({channel:process.env.LECTURE_BROWSER_CHANNEL || 'msedge'});
       page = await browser.newPage({viewport:{width:1280,height:720}, hasTouch:input === 'touch'});
@@ -89,6 +94,8 @@ async function main() {
     }
     let iteration = 0, section, sequence = 0;
     async function tap(name, target, expect) {
+      expect.ink = section === 'Canvas Inked' && (name === 'Open Canvas' || target === action('zoom-in') || target === action('zoom-reset'));
+      expect.save = name === 'Back after writing';
       const locator = page.locator(target);
       await locator.scrollIntoViewIfNeeded();
       const xy = await locator.evaluate(node => {
@@ -129,7 +136,10 @@ async function main() {
       if (sample.type !== input || sample.clicks !== 1 || !Number.isFinite(sample.downToUpMs)) {
         throw Error('Incorrect input or activation count: ' + name + ' ' + JSON.stringify(sample));
       }
-      data.samples.push({section, name, run:iteration, hostPressToAckMs:performance.now()-sent, ...sample});
+      const ack = performance.now();
+      const inkTiming = expect.ink ? await page.evaluate(() => window.jitterProbe.inkTiming) : {};
+      const savedMs = expect.save ? await page.evaluate(() => window.jitterProbe.saveTiming) : undefined;
+      data.samples.push({section, name, run:iteration, hostPressToAckMs:ack-sent, ...sample, ...inkTiming, savedMs});
       if (profile) {
         const result = await cdp.send('Profiler.stop');
         fs.writeFileSync(out + '.' + name.replaceAll(' ', '-') + '.cpuprofile', JSON.stringify(result.profile));
@@ -143,6 +153,12 @@ async function main() {
       console.log(name);
       if (device) await device.shell('dumpsys gfxinfo com.lectureboard.workspace reset');
       for (iteration = -warmups; iteration < rounds; iteration++) {
+        if (cold) {
+          if (!stress) throw Error('Fresh viewport measurements require the ink stress fixture');
+          await page.reload();
+          await page.locator(catalog).waitFor();
+          await page.evaluate(installProbe, profiling);
+        }
         await fn();
         if (iteration >= 0 && iteration % 5 === 0) { console.log(name, iteration + 1, '/', rounds); save(); }
       }
@@ -214,6 +230,11 @@ async function main() {
           await tap('Insert menu', action('insert-menu'), ready('#lui-insert-menu:not([hidden])')); await escape();
         }
         await tap('Zoom in', action('zoom-in'), ready('.lui-zoom-value', '125%'));
+        if (zoomSweep) {
+          for (const percent of [150,175]) {
+            await tap('Zoom to ' + percent + '%', action('zoom-in'), ready('.lui-zoom-value', percent + '%'));
+          }
+        }
         await tap('Reset zoom', action('zoom-reset'), ready('.lui-zoom-value', '100%'));
         if (!stress) {
           await tap('Page list', action('toggle-pages'), ready('.lui-page-row'));
@@ -225,6 +246,7 @@ async function main() {
         }
         const area = await page.locator('.lui-surface').boundingBox();
         const x = area.x + area.width * .52, y = area.y + area.height * .6;
+        if (strokeTiming) await page.evaluate(() => jitterProbe.watchStroke());
         for (const [type, dx, buttons] of [['mousePressed',0,1],['mouseMoved',15,1],['mouseReleased',28,0]]) {
           await cdp.send('Input.dispatchMouseEvent', {type, x:x+dx,y, buttons,button:'left',pointerType:'pen',clickCount:1});
         }
@@ -234,6 +256,11 @@ async function main() {
           await tap('Redo ink', action('redo-ink'), ready('[data-action="redo-ink"]:disabled'));
         }
         await tap('Back after writing', action('leave-board'), ready(catalog));
+        if (strokeTiming) {
+          const back = data.samples.at(-1);
+          Object.assign(back, await page.evaluate(({released,saved})=>jitterProbe.finishStroke(released,saved),
+            {released:back.releaseMs,saved:back.savedMs}));
+        }
       });
     }
     await batch('Documents', async () => {

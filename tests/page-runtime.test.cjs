@@ -9,7 +9,8 @@ async function workspace(t) {
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   const browser = await chromium.launch({ channel: process.env.LECTURE_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport:{width:1024,height:760}, hasTouch:true });
+  const context = await browser.newContext({ viewport:{width:1024,height:760}, hasTouch:true });
+  const page = await context.newPage();
   page.setDefaultTimeout(6000);
   await page.goto('http://127.0.0.1:' + server.address().port);
   return page;
@@ -939,6 +940,410 @@ test('saving a source publishes a durable Board preview before navigation and re
   await button(page,'Enlarge preview of Untitled Board').click();
   await page.getByRole('dialog').getByText('Revised while editing').waitFor();
   assert.equal(await page.evaluate(()=>window.compilations),0);
+});
+
+test('references retain the committed Note after a failed edit and publish the successful retry', async t => {
+  const page = await workspace(t);
+  await create(page, 'New note');
+  const body = page.getByLabel('Note body');
+  await body.fill('Committed text');
+  await page.waitForFunction(async () => {
+    const [note] = await lectureWorkspace.documents.list({kind:'note'});
+    return note && await lectureMiniApps.previewBody(note.id) === 'Committed text';
+  });
+  const baseline = await page.evaluate(async () => {
+    const [note] = await lectureWorkspace.documents.list({kind:'note'});
+    window.readReference = async () => {
+      const rows = await lectureWorkspace.documents.resolveReferences([note]);
+      const saved = rows.get(lectureWorkspace.sourceKey(note));
+      return [saved.previewRevision, await lectureMiniApps.noteBody(note.id), await lectureMiniApps.previewBody(note.id)];
+    };
+    window.saveEvents = [];
+    lectureWorkspace.documents.onChange(change => window.saveEvents.push(change.type));
+    const transaction = IDBDatabase.prototype.transaction;
+    window.blockNoteWrites = true;
+    IDBDatabase.prototype.transaction = function(stores, mode, ...args) {
+      if (window.blockNoteWrites && this.name === 'lecture-mini-library' && mode === 'readwrite' && stores.includes('documents')) {
+        throw new DOMException('Storage full', 'QuotaExceededError');
+      }
+      return transaction.call(this, stores, mode, ...args);
+    };
+    return window.readReference();
+  });
+  await body.fill('Uncommitted edit');
+  await page.getByText('Couldn’t save. Check device storage and try again.', {exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.readReference()), baseline);
+  assert.deepEqual(await page.evaluate(() => window.saveEvents), []);
+  await page.evaluate(() => { window.blockNoteWrites = false; });
+  await body.fill('Recovered text');
+  await page.waitForFunction(() => window.saveEvents.includes('saved'));
+  const [revision, full, excerpt] = await page.evaluate(() => window.readReference());
+  assert.notEqual(revision, baseline[0]);
+  assert.deepEqual([full, excerpt], ['Recovered text', 'Recovered text']);
+});
+
+test('opening a Board resolves only its linked documents and enumerates choices when the picker opens', async t => {
+  const page = await workspace(t);
+  await create(page, 'New note');
+  await page.getByLabel('Document title').fill('Unrelated note');
+  await button(page, 'Back').click();
+  await noteOnBoard(page);
+  await button(page, 'Back to Library').click();
+  const card = page.locator('.lc-doc[data-item-kind="map"] .lc-doc-open');
+  await card.waitFor();
+  const linkedId = await page.locator('.lc-doc[data-item-kind="note"]').filter({hasText:'Source'}).getAttribute('data-item-id');
+  await page.evaluate(() => {
+    window.catalogReads = {full:0, enumerations:0, ids:[]};
+    const registry=lectureWorkspace.documents;
+    const list=registry.list;
+    registry.list=function(...args) {
+      window.catalogReads.enumerations++;
+      return list.apply(this,args);
+    };
+    const proto = IDBObjectStore.prototype;
+    const get = proto.get, getAll = proto.getAll;
+    proto.get = function(id) {
+      if (this.name === 'catalog') window.catalogReads.ids.push(id);
+      return get.call(this, id);
+    };
+    proto.getAll = function(...args) {
+      if (this.name === 'catalog') window.catalogReads.full++;
+      return getAll.apply(this, args);
+    };
+  });
+  await card.click();
+  await button(page, 'Select Source').waitFor();
+  const reads = await page.evaluate(() => window.catalogReads);
+  assert.equal(reads.full, 0);
+  assert.equal(reads.enumerations, 0);
+  assert.deepEqual([...new Set(reads.ids)], [linkedId]);
+  await button(page, 'Add reference').click();
+  await page.getByRole('dialog').getByRole('button').filter({hasText:'Source'}).waitFor();
+  await page.getByRole('dialog').getByRole('button').filter({hasText:'Unrelated note'}).waitFor();
+  assert.equal(await page.evaluate(() => window.catalogReads.enumerations), 1);
+  assert.equal(await page.evaluate(() => window.catalogReads.full), 0);
+});
+
+test('settled ink cache matches a full two-layer replay after undo, replacement and zoom eviction', async t => {
+  const page = await workspace(t);
+  const result = await page.evaluate(() => {
+    const cache = new InkReplayCache();
+    const layer = () => { const canvas = document.createElement('canvas'); canvas.width = canvas.height = 32; return canvas.getContext('2d'); };
+    const entries = Array.from({length:40},(_,i) => ({tool:i%3 ? 'pen':'marker',x:i%24,y:(i*7)%24}));
+    const actual = [layer(),layer()], expected = [layer(),layer()];
+    const pixels = layers => layers.map(ctx=>ctx.canvas.toDataURL()).join('');
+    const replay = (layers,strokes) => strokes.forEach(s => {
+      const ctx = layers[s.tool === 'marker' ? 1 : 0];
+      ctx.fillStyle='rgba(32,72,94,0.5)'; ctx.fillRect(s.x,s.y,6,8);
+    });
+    function verify(view) {
+      for (const ctx of [...actual,...expected]) ctx.clearRect(0,0,32,32);
+      let count = 0;
+      cache.replay(view,entries,actual,strokes => { count += strokes.length; replay(actual,strokes); });
+      replay(expected,entries);
+      if (pixels(actual) !== pixels(expected)) throw Error('Cached ink differed from a fresh replay');
+      return count;
+    }
+    const counts = [verify('100%'),verify('100%')];
+    const last = entries.pop();
+    counts.push(verify('100%'));
+    entries.push(last); counts.push(verify('125%'));
+    entries[0] = {...entries[0],x:20}; counts.push(verify('100%'));
+    cache.clear(); counts.push(verify('100%'));
+    return counts;
+  });
+  assert.deepEqual(result,[40,1,0,40,40,40]);
+});
+
+test('a tablet retains both dense ink views when zooming in and back', async t => {
+  const page = await workspace(t);
+  const result = await page.evaluate(() => {
+    const cache = new InkReplayCache(), layer = document.createElement('canvas').getContext('2d');
+    const entries = Array.from({length:1000},()=>({tool:'pen'}));
+    // Device-pixel raster sizes observed at 100% and 125% on a DPR 2 tablet.
+    const counts = [[2560,1440],[2688,1728],[2560,1440]].map(([width,height]) => {
+      layer.canvas.width = width; layer.canvas.height = height;
+      let painted = 0;
+      cache.replay(String(width),entries,[layer],strokes => { painted += strokes.length; });
+      return painted;
+    });
+    cache.clear();
+    return counts;
+  });
+  assert.deepEqual(result,[1000,1000,1]);
+});
+
+test('viewport worker paints the original ink, including a long stroke, highlighter and local erasures', async t => {
+  const page = await workspace(t);
+  const result = await page.evaluate(async () => {
+    const size = {width:120,height:80};
+    const region = {left:0,top:0,...size,pixelWidth:240,pixelHeight:160};
+    const painter = createInkPainter(()=>document.createElement('canvas'),s=>s);
+    const entries = ['pen','pencil','marker','fountain','brush','pen'].map((tool,i) => ({
+      tool, color:'#713ca8',width:3+i,opacity:tool==='marker'?34:100,taper:tool==='brush',
+      points:Array.from({length:i===0?2200:26},(_,j)=>({
+        x:.05+.8*j/(i===0?2199:25),y:.1+i*.12+Math.sin(j/8)*.05,pressure:.5,tilt:.2,twist:20
+      }))
+    }));
+    entries[0].erasures = [{width:4,points:[{x:.4,y:.05,pressure:.7},{x:.4,y:.22,pressure:.7}]}];
+    const context = () => {
+      const ctx=document.createElement('canvas').getContext('2d');
+      InkViewport.apply(ctx,region); return ctx;
+    };
+    const layers = [context(),context()], scratch=context();
+    const prefix = entries.slice(0,-1);
+    for (const s of prefix) {
+      const dest=layers[s.tool==='marker'?1:0], isolated=s.erasures||s.opacity!==100;
+      painter.paintSegments(s,isolated?scratch:dest,size);
+      for (const mask of s.erasures||[]) painter.paintSegments({...mask,tool:'erase',color:'#000'},scratch,size);
+      if (isolated) painter.composite(s,dest,scratch,size);
+    }
+    const renderer=new InkViewportRenderer();
+    try {
+      const bitmaps=await new Promise((resolve,reject)=>renderer.request('view',entries,size,region,{},resolve,reject));
+      return bitmaps.map((b,i)=>{
+        const ctx=context(); ctx.resetTransform(); ctx.drawImage(b,0,0); b.close();
+        const actual=ctx.getImageData(0,0,240,160).data, expected=layers[i].getImageData(0,0,240,160).data;
+        let total=0,diff=0;
+        for(let at=3;at<actual.length;at+=4){ total+=expected[at]; diff+=Math.abs(actual[at]-expected[at]); }
+        return diff/total;
+      });
+    } finally { renderer.reset(); }
+  });
+  // CPU and GPU canvas backends can differ in subpixel antialiasing.
+  assert.equal(result.length,2);
+  assert(result.every(error=>error<.025),JSON.stringify(result));
+});
+
+async function loadDenseCanvas(page) {
+  await page.evaluate(() => {
+    const points=Array.from({length:128},(_,i)=>[1200+i,1300+i,128]).flat();
+    localStorage.setItem('lecture-board-library-v1',JSON.stringify({
+      notebooks:[{id:'race',name:'Lecture',selected:1,groups:[{boards:[1]}],details:{1:{name:'Lecture',paper:'blank'}}}],
+      ink:[['race/1',Array.from({length:80},()=>({tool:'pen',width:3,opacity:100,color:'#222222',points}))]]
+    }));
+  });
+  await page.reload();
+}
+
+test('gallery ink keeps pencil texture, the last stroke, and highlighter underneath the pen', async t => {
+  const page = await workspace(t);
+  const result = await page.evaluate(async () => {
+    const c=document.createElement('canvas'); c.width=128; c.height=96;
+    const ctx=c.getContext('2d',{willReadFrequently:true});
+    const point=(x,y)=>({x,y,pressure:.8});
+    const entries=[
+      {tool:'pen',width:8,color:'#000000',opacity:100,points:[point(.1,.25),point(.9,.25)]},
+      {tool:'marker',width:15,color:'#ff0000',opacity:100,points:[point(.1,.25),point(.9,.25)]},
+      {tool:'pencil',width:6,color:'#0000ff',opacity:100,points:[point(.1,.75),point(.9,.75)]}
+    ];
+    const rendered=await InkViewportRenderer.drawPreview(ctx,entries,{width:c.width,height:c.height},{},1);
+    const pixel=[...ctx.getImageData(64,24,1,1).data];
+    const data=ctx.getImageData(0,58,128,33).data, alphas=new Set();
+    for (let i=0;i<data.length;i+=4) if (data[i+2]>180 && data[i+3]>0) alphas.add(data[i+3]);
+    return {rendered,pixel,shades:alphas.size};
+  });
+  assert.equal(result.rendered,true);
+  assert.deepEqual(result.pixel,[0,0,0,255]);
+  assert(result.shades>3);
+});
+
+test('document catalog reads reuse saved metadata and see edits from another window',async t=>{
+  const first=await workspace(t), second=await first.context().newPage();
+  await second.goto(first.url());
+  await first.evaluate(async()=>{
+    await lectureMiniApps.catalog('note');
+    const scan=IDBIndex.prototype.getAll;
+    window.catalogScans=0;
+    IDBIndex.prototype.getAll=function(...args){
+      if (this.objectStore.name==='catalog') window.catalogScans++;
+      return scan.apply(this,args);
+    };
+  });
+  await second.evaluate(()=>lectureMiniApps.create('note'));
+  const saved=await first.evaluate(async()=>{
+    const docs=await lectureMiniApps.catalog('note');
+    const id=docs[0].id;
+    docs[0].title='unsaved';
+    const [again]=await lectureMiniApps.catalog('note');
+    return {id,title:again.title,reads:window.catalogScans};
+  });
+  assert.equal(saved.title,'Untitled note');
+  assert.equal(saved.reads,1);
+  await second.evaluate(id=>lectureMiniApps.remove(id),saved.id);
+  assert.deepEqual(await first.evaluate(()=>lectureMiniApps.catalog('note')),[]);
+});
+
+test('Windows reuses full-density dense ink through the next zoom step within the raster budget',async t=>{
+  const page=await workspace(t);
+  await page.addInitScript(()=>Object.defineProperty(navigator,'userAgentData',{value:{platform:'Windows'},configurable:true}));
+  await loadDenseCanvas(page);
+  await page.evaluate(()=>{
+    window.regions=[];
+    const request=InkViewportRenderer.prototype.request;
+    InkViewportRenderer.prototype.request=function(key,entries,size,region){
+      if (!this.preview) window.regions.push(region);
+      return request.apply(this,arguments);
+    };
+  });
+  await page.locator('[data-item-id="race/1"] .lc-doc-open').click();
+  await page.waitForFunction(()=>regions.length===1&&!document.querySelector('.lui-ink[data-replaying]'));
+  await page.locator('[data-action="zoom-in"]').click();
+  await page.waitForFunction(()=>document.querySelector('.lui-zoom-value').textContent==='125%');
+  const state=await page.evaluate(async()=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const desired=InkViewport.measure(document.querySelector('.lui-board-world'),document.querySelector('.lui-surface'));
+    const r=regions[0];
+    return {requests:regions.length, covered:InkViewport.covers(r,desired),
+      withinBudget:r.pixelWidth*r.pixelHeight<=InkViewport.maxRasterPixels,
+      paperResizeCovered:InkViewport.covers(r,{...desired,paperWidth:desired.paperWidth+1}),
+      panBeyondCovered:InkViewport.covers(r,{...desired,left:r.left+r.width}),
+      overBudget:InkViewport.reserveZoom({...r,pixelWidth:InkViewport.maxEdge,reserved:false},2).reserved};
+  });
+  assert.deepEqual(state,{requests:1,covered:true,withinBudget:true,paperResizeCovered:false,panBeyondCovered:false,overBudget:false});
+  await page.locator('[data-action="zoom-in"]').click();
+  await page.waitForFunction(()=>regions.length===2&&!document.querySelector('.lui-ink[data-replaying]'));
+});
+
+test('a superseded ink worker cannot replace a newer zoom view or erase an intervening stroke', async t => {
+  const page=await workspace(t);
+  await loadDenseCanvas(page);
+  await page.evaluate(()=>{
+    const request=InkViewportRenderer.prototype.request;
+    window.publications=[];
+    InkViewportRenderer.prototype.request=function(key,entries,size,region,palette,done,failed){
+      if (this.preview) return request.apply(this,arguments);
+      if (!window.publications.length) window.startsReserved = Boolean(region.reserved);
+      return request.call(this,key,entries,size,region,palette,(...args)=>{
+        window.publications.push(()=>done(...args));
+      },failed);
+    };
+  });
+  await page.locator('[data-item-id="race/1"] .lc-doc-open').click();
+  await page.waitForFunction(()=>publications.length===1);
+  await page.locator('[data-action="zoom-in"]').click();
+  if (await page.evaluate(()=>window.startsReserved)) await page.locator('[data-action="zoom-in"]').click();
+  await page.waitForFunction(()=>publications.length===2);
+  await page.mouse.move(510,440); await page.mouse.down(); await page.mouse.move(560,460,{steps:4}); await page.mouse.up();
+  await page.evaluate(()=>{publications[1]();publications[0]();});
+  await page.waitForFunction(()=>!document.querySelector('.lui-ink[data-replaying]'));
+  assert(await page.locator('.lui-ink').evaluate(canvas=>{
+    const rect=canvas.getBoundingClientRect(), x=(535-rect.left)*canvas.width/rect.width, y=(450-rect.top)*canvas.height/rect.height;
+    return canvas.getContext('2d').getImageData(Math.floor(x)-2,Math.floor(y)-2,5,5).data.some((v,i)=>i%4===3&&v>0);
+  }));
+  await page.locator('[data-action="leave-board"]').click();
+  await page.evaluate(()=>lectureCanvas.whenSaved());
+  assert.equal(await page.evaluate(async()=>(await lectureCanvasStorage.read()).ink[0][1].length),81);
+});
+
+test('a burst of zoom changes requests only the in-flight and final ink views', async t => {
+  const page=await workspace(t);
+  await loadDenseCanvas(page);
+  let release;
+  const workerLoading = new Promise(resolve=>{release=resolve;});
+  await page.route('**/ink-viewport-worker.js',async route=>{await workerLoading; await route.continue();});
+  await page.evaluate(()=>{
+    const post=Worker.prototype.postMessage;
+    window.inkRequests=[];
+    Worker.prototype.postMessage=function(message,...args){
+      if (message.start && message.region && !message.preview) inkRequests.push(message.region.key);
+      return post.call(this,message,...args);
+    };
+  });
+  try {
+    await page.locator('[data-item-id="race/1"] .lc-doc-open').click();
+    await page.waitForFunction(()=>inkRequests.length===1);
+    for (let i=0;i<3;i++) await page.locator('[data-action="zoom-in"]').click();
+    assert.equal(await page.evaluate(()=>inkRequests.length),1);
+  } finally { release(); }
+  await page.waitForFunction(()=>inkRequests.length===2&&!document.querySelector('.lui-ink[data-replaying]'));
+  assert.equal(await page.evaluate(()=>new Set(inkRequests).size),2);
+});
+
+test('an idle Canvas saves the first finished stroke and coalesces the rest of a writing burst', async t=>{
+  const page=await workspace(t);
+  await create(page,'New Canvas');
+  await page.evaluate(()=>lectureCanvas.whenSaved());
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now()+2000));
+  await page.evaluate(()=>{
+    window.savedStrokeCounts=[];
+    window.canvasCopyJobs=[];
+    const flush=lecturePreviews.jobs.flush;
+    lecturePreviews.jobs.flush=function(key){
+      if (key.startsWith('canvas-page/')) canvasCopyJobs.push(key);
+      return flush.call(this,key);
+    };
+    const write=lectureCanvasStorage.write;
+    lectureCanvasStorage.write=function(json){
+      savedStrokeCounts.push(JSON.parse(json).ink[0][1].length);
+      return write.call(this,json);
+    };
+  });
+  async function stroke(y){
+    await page.mouse.move(300,y); await page.mouse.down();
+    await page.mouse.move(360,y); await page.mouse.up();
+    await page.clock.runFor(1);
+  }
+  await stroke(400);
+  assert.deepEqual(await page.evaluate(()=>savedStrokeCounts),[1]);
+  await page.evaluate(()=>lectureCanvas.whenSaved());
+  const idleMs=await page.evaluate(()=>lecturePreviews.editorIdleMs);
+  await page.clock.runFor(idleMs / 2);
+  assert.deepEqual(await page.evaluate(()=>canvasCopyJobs),[]);
+  await stroke(430); await stroke(460);
+  assert.deepEqual(await page.evaluate(()=>savedStrokeCounts),[1]);
+  await page.clock.runFor(idleMs*2);
+  await page.evaluate(()=>lectureCanvas.whenSaved());
+  assert.deepEqual(await page.evaluate(()=>savedStrokeCounts),[1,3]);
+  assert(await page.evaluate(()=>canvasCopyJobs.length > 0));
+});
+
+test('large Canvas saves keep only a durable pointer in synchronous storage and survive reopening', async t => {
+  const page=await workspace(t);
+  const result=await page.evaluate(async()=>{
+    await lectureCanvas.ready;
+    const key='lecture-board-library-v1', writes=[];
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(k,v){ if(k===key) writes.push(v.length); return original.call(this,k,v); };
+    const state={notebooks:[],ink:[],large:'x'.repeat(300*1024)};
+    try {
+      await lectureCanvasStorage.write(JSON.stringify(state));
+      state.large='updated';
+      await lectureCanvasStorage.write(JSON.stringify(state));
+      return {writes,marker:localStorage.getItem(key)};
+    } finally {Storage.prototype.setItem=original;}
+  });
+  assert.deepEqual(result,{writes:['indexeddb:lecture-canvas-v1'.length],marker:'indexeddb:lecture-canvas-v1'});
+  await page.reload();
+  assert.equal(await page.evaluate(async()=>(await lectureCanvasStorage.read()).large),'updated');
+});
+
+test('large saves write only changed blocks and detect another window replacing the snapshot', async t => {
+  const page = await workspace(t);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  const size = 600 * 1024;
+  const write = (tab, fill, ending) => tab.evaluate(async ({fill, ending, size}) => {
+    await lectureCanvas.ready;
+    const put = IDBObjectStore.prototype.put;
+    const writes = [];
+    IDBObjectStore.prototype.put = function(value,key) {
+      if (String(key).startsWith('ink-block/')) writes.push(key);
+      return put.call(this,value,key);
+    };
+    try {
+      await lectureCanvasStorage.write(JSON.stringify({notebooks:[], text:fill.repeat(size) + ending}));
+      return writes.length;
+    } finally { IDBObjectStore.prototype.put = put; }
+  }, {fill, ending, size});
+  assert.ok(await write(page,'a','first') > 1);
+  assert.equal(await write(page,'a','second'),1);
+  await other.evaluate(() => lectureCanvasStorage.read());
+  assert.ok(await write(other,'b','third') > 1);
+  assert.ok(await write(page,'a','fourth') > 1);
+  const saved = await other.evaluate(async () => (await lectureCanvasStorage.read()).text);
+  assert.equal(saved,'a'.repeat(size) + 'fourth');
 });
 
 test('an autosaved Canvas keeps its preview when panning, leaving and browsing the gallery', async t => {

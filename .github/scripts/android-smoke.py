@@ -1,0 +1,79 @@
+"""Exercise the installed APK through accessibility and system input, including release builds."""
+import argparse
+import os
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+PACKAGE = "com.lectureboard.workspace"
+ACTIVITY = PACKAGE + "/.MainActivity"
+TITLE = "PackageSmokeNote"
+BODY = "KeptAfterRelaunch"
+
+def adb(*args):
+    return subprocess.check_output(["adb", "-s", os.environ["ANDROID_SERIAL"], *args], text=True, errors="replace", timeout=25)
+
+def find(label, editable=False):
+    deadline = time.monotonic() + 45
+    root = None
+    while time.monotonic() < deadline:
+        try:
+            adb("shell", "uiautomator", "dump", "/data/local/tmp/atlas-smoke.xml")
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 137:
+                raise
+            # Android can reclaim the dump helper during an activity restart.
+            time.sleep(.2)
+            continue
+        root = ET.fromstring(adb("shell", "cat", "/data/local/tmp/atlas-smoke.xml"))
+        for node in root.iter("node"):
+            attributes = node.attrib
+            labels = [attributes.get(k,"") for k in ("content-desc","text","hint")]
+            if editable and attributes.get("class") != "android.widget.EditText":
+                continue
+            if any(t == label or t.startswith(label + " ") for t in labels):
+                x,y,r,b = map(int,re.findall(r"-?\d+",attributes["bounds"]))
+                return str((x+r)//2), str((y+b)//2)
+        time.sleep(.2)
+    details = ET.tostring(root,encoding="unicode")[-16000:] if root is not None else "No accessibility dump completed."
+    raise RuntimeError("Visible control not found: " + label + "\n" + details)
+
+def tap(label, editable=False):
+    adb("shell","input","tap",*find(label,editable))
+
+def launch():
+    adb("shell","am","force-stop",PACKAGE)
+    adb("shell","am","start","-W","-n",ACTIVITY)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode",choices=["seed","verify","both"])
+    args = parser.parse_args()
+    if not os.environ.get("ANDROID_SERIAL","").startswith("emulator-"):
+        raise RuntimeError("Select an isolated Android emulator for this smoke test")
+    launch()
+    if args.mode != "verify":
+        tap("New")
+        tap("New note")
+        tap("Document title", True)
+        adb("shell","input","keycombination","113","29")
+        adb("shell","input","text",TITLE)
+        adb("shell","input","keyevent","111")
+        tap("Note body", True)
+        adb("shell","input","text",BODY)
+        adb("shell","input","keyevent","111")
+        tap("Back")
+        find(TITLE)
+    if args.mode != "seed":
+        launch()
+        # A populated Library can put the matching tile below the visible scroll area.
+        tap("Search Library", True)
+        adb("shell","input","text",TITLE)
+        adb("shell","input","keyevent","111")
+        tap(TITLE)
+        find(BODY,True)
+    print("Installed Android package smoke passed (" + args.mode + ")")
+
+if __name__ == "__main__":
+    main()

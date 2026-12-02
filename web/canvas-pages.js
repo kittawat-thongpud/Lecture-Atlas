@@ -47,6 +47,8 @@ class CanvasPages {
 // Rasterize the visible piece of paper at display density. The drawing coordinates
 // always belong to the entire sheet, even when the bitmap covers a small corner.
 class InkViewport {
+  static maxRasterPixels = 6 * 1024 * 1024;
+  static maxEdge = 4096;
   static measure(sheet, surface) {
     const paper = sheet.getBoundingClientRect(), view = surface.getBoundingClientRect();
     const w = sheet.clientWidth, h = sheet.clientHeight;
@@ -59,11 +61,26 @@ class InkViewport {
     const width = end(view.right - paper.left, sx, w) - left, height = end(view.bottom - paper.top, sy, h) - top;
     if (width <= 0 || height <= 0) return null;
     const displayWidth = width * sx, displayHeight = height * sy;
-    const maxEdge = 4096, pixelBudget = 6 * 1024 * 1024;
+    const maxEdge = InkViewport.maxEdge, pixelBudget = InkViewport.maxRasterPixels;
     const density = Math.min(devicePixelRatio || 1, maxEdge / Math.max(displayWidth, displayHeight),
       Math.sqrt(pixelBudget / (displayWidth * displayHeight)));
     const pixelWidth = Math.max(1, Math.round(displayWidth * density)), pixelHeight = Math.max(1, Math.round(displayHeight * density));
-    return { left, top, width, height, pixelWidth, pixelHeight, key: [left, top, width, height, pixelWidth, pixelHeight, w, h].join('/') };
+    return { left, top, width, height, pixelWidth, pixelHeight, paperWidth:w, paperHeight:h,
+      key: [left, top, width, height, pixelWidth, pixelHeight, w, h].join('/') };
+  }
+  static reserveZoom(region, factor) {
+    const {pixelWidth, pixelHeight} = region;
+    const width = Math.ceil(pixelWidth*factor), height = Math.ceil(pixelHeight*factor);
+    if (factor <= 1 || Math.max(width,height) > this.maxEdge || width*height > this.maxRasterPixels) return region;
+    return {...region, pixelWidth:width, pixelHeight:height, reserved:true,
+      key:[region.left,region.top,region.width,region.height,width,height,region.paperWidth,region.paperHeight].join('/')};
+  }
+  static covers(bitmap, target) {
+    return bitmap?.reserved && target && bitmap.paperWidth === target.paperWidth && bitmap.paperHeight === target.paperHeight &&
+      bitmap.left <= target.left && bitmap.top <= target.top &&
+      bitmap.left+bitmap.width >= target.left+target.width && bitmap.top+bitmap.height >= target.top+target.height &&
+      Math.round(bitmap.pixelWidth*target.width/bitmap.width) >= target.pixelWidth &&
+      Math.round(bitmap.pixelHeight*target.height/bitmap.height) >= target.pixelHeight;
   }
   static apply(context, region) {
     const canvas = context.canvas;

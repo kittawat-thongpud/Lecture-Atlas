@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="mini-apps.css">
   <link rel="stylesheet" href="board.css">
   <link rel="stylesheet" href="catalog.css">
+<link rel="stylesheet" href="document-tools.css">
 </head>
 <body>
 <div id="lecture-app-ui" data-ink2tex-preview>
@@ -25,6 +26,7 @@
         <button type="button" class="lc-nav-link" data-route="library" aria-label="Library" title="Library">
           <span class="lc-nav-icon" data-art="library" aria-hidden="true"></span><span>Library</span>
         </button>
+        <button type="button" class="lc-nav-link" id="open-trash" aria-label="Trash" title="Trash" aria-haspopup="dialog"><span class="lc-nav-icon" data-art="trash" aria-hidden="true"></span><span>Trash</span></button>
         <button type="button" id="open-app-settings" class="lc-nav-link" aria-label="App settings" title="App settings" aria-haspopup="dialog" aria-controls="app-settings" disabled>
           <span class="lc-nav-icon" data-art="settings" aria-hidden="true"></span><span>Settings</span>
         </button>
@@ -57,16 +59,24 @@
         <div class="lc-options" id="lc-upload-menu" role="group" aria-label="Upload from device" hidden></div>
       </div>
     </div>
-    <label class="lc-search"><span class="lc-search-icon" aria-hidden="true"></span><input type="search" aria-label="Search Library" autocomplete="off" placeholder="Search by name or tag"></label>
+    <div class="atlas-search-row"><label class="lc-search"><span class="lc-search-icon" aria-hidden="true"></span><input type="search" aria-label="Search Library" autocomplete="off" placeholder="Search by name or tag"></label><button type="button" class="lui-quiet" id="atlas-search">Search contents</button><button type="button" class="lui-quiet" id="atlas-sync">Sync</button></div>
     <p class="lc-status" role="status"></p>
     <div class="lc-results"></div>
     <div class="lc-options lc-item-menu" role="menu" aria-label="Item actions" hidden>
-      <button type="button" class="lc-option" role="menuitem" data-delete-item><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Delete</button>
+      <button type="button" class="lc-option" role="menuitem" data-delete-item><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Move to Trash</button>
     </div>
     <a class="lui-quiet lui-archive" href="https://lecture.invalid/archive" hidden>Previous workspace library</a>
     </div>
   </main>
 
+  <dialog id="library-trash" class="lui-dialog" aria-labelledby="trash-title">
+    <div class="lui-notebook-form"><h2 id="trash-title">Trash</h2><div class="lt-items"></div><p role="status"></p><div class="lui-dialog-actions"><button type="button" class="lui-quiet" data-close>Close</button></div></div>
+  </dialog>
+  <dialog id="library-backup" class="lui-dialog" aria-labelledby="backup-title">
+    <div class="lui-notebook-form"><h2 id="backup-title">Library backup</h2><p>Save your editable documents, folders and Trash in one file, or restore a previous backup.</p>
+      <input type="file" accept=".atlas,application/octet-stream" hidden>
+      <p role="status"></p><div class="lui-dialog-actions"><button type="button" class="lui-quiet" data-close>Close</button><button type="button" class="lui-quiet" data-import>Restore from file</button><button type="button" class="lui-primary" data-export>Save backup</button></div></div>
+  </dialog>
   <dialog id="app-settings" class="lui-dialog" aria-labelledby="settings-title">
     <div class="settings-layout">
       <aside class="settings-sidebar" aria-label="Settings sidebar">
@@ -587,17 +597,26 @@
 <script src="page-runtime.js"></script>
 <script src="core-ui.js"></script>
 <script src="document-output.js"></script>
+<script src="workspace.js"></script>
 <script src="previews.js"></script>
 <script src="html-engine.js"></script>
 <script src="paper-dialog.js"></script>
+<script src="document-tools.js"></script>
+<script src="pdf-ink.js"></script>
 <script src="mini-apps.js"></script>
 <script src="board-reference.js"></script>
 <script src="board.js"></script>
 <script src="group-store.js"></script>
 <script src="folder-ui.js"></script>
 <script src="catalog.js"></script>
+<script src="library-recovery.js"></script>
+<script src="library-sync.js"></script>
+<script src="canvas-snapshot-blocks.js"></script>
 <script src="canvas-storage.js"></script>
 <script src="canvas-pages.js"></script>
+<script src="ink-painter.js"></script>
+<script src="ink-replay-cache.js"></script>
+<script src="ink-viewport-renderer.js"></script>
 <script src="image-input.js"></script>
 <script src="image-adjustment.js"></script>
 <script src="handwriting-text.js"></script>

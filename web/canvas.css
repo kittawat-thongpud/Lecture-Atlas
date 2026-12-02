@@ -15,6 +15,7 @@
   #lecture-app-ui [data-paper="grid"] > .lui-paper-ruling { background-image: linear-gradient(to right, var(--sheet-ruling, var(--line)) 1px, transparent 1px), linear-gradient(to bottom, var(--sheet-ruling, var(--line)) 1px, transparent 1px); background-size: var(--ruling-step, 24px) var(--ruling-step, 24px); }
   #lecture-app-ui [data-paper="dots"] > .lui-paper-ruling { background-image: radial-gradient(circle, var(--sheet-ruling, var(--line)) 1px, transparent 1.3px); background-size: var(--ruling-step, 24px) var(--ruling-step, 24px); }
   #lecture-app-ui .lui-highlight-ink { display: block; pointer-events: none; }
+  #lecture-app-ui .lui-ink-cover { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #lecture-app-ui .lui-ink { display: block; z-index: 1; touch-action: none; cursor: crosshair; }
   #lecture-app-ui .lui-ink[data-ink-tool="lasso"] { cursor: cell; }
   #lecture-app-ui .lui-ink[data-cursor="preview"] { cursor: none; }

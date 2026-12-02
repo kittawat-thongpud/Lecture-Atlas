@@ -48,6 +48,75 @@ jobs:
           npx --no-install playwright install --with-deps chromium
           node --test --test-concurrency=2 *.test.cjs
 
+  jitter:
+    name: Measure Canvas input latency (${{ matrix.os }}, ${{ matrix.viewport }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, viewport: warm, channel: chromium }
+          - { os: ubuntu-24.04, viewport: cold, channel: chromium }
+          - { os: windows-2022, viewport: cold, channel: msedge }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 20
+    env:
+      LECTURE_BROWSER_CHANNEL: ${{ matrix.channel }}
+      JITTER_SECTION: Canvas Inked
+      JITTER_COLD: ${{ matrix.viewport == 'cold' && '1' || '0' }}
+      JITTER_STRESS: '1'
+      JITTER_ZOOM_SWEEP: '1'
+      JITTER_ROUNDS: '30'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare comparable web assets
+        id: base
+        env:
+          REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          base="$REQUEST_BASE"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            base=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^ 2>/dev/null || true)
+          elif [[ -z "$base" && "$PUSH_BASE" =~ ^[0-9a-f]{40}$ && ! "$PUSH_BASE" =~ ^0+$ ]]; then
+            base="$PUSH_BASE"
+          fi
+          if [[ -n "$base" ]]; then
+            mkdir .jitter-baseline
+            git archive "$base" web | tar -x -C .jitter-baseline
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - run: npm ci --prefix tests
+      - if: runner.os == 'Linux'
+        run: cd tests && npx --no-install playwright install --with-deps chromium
+      - name: Measure the base revision on the same runner
+        if: steps.base.outputs.available == 'true'
+        run: JITTER_WEB_ROOT=.jitter-baseline/web JITTER_OUT=build/jitter/base.json node tests/jitter/run.cjs
+      - name: Measure the candidate and publish the latency distribution
+        run: |
+          JITTER_OUT=build/jitter/candidate.json node tests/jitter/run.cjs
+          prior=()
+          if [[ -f build/jitter/base.json ]]; then prior=(build/jitter/base.json); fi
+          JITTER_ALERTS=build/jitter/alerts.json node tests/jitter/compare.cjs build/jitter/candidate.json "${prior[@]}"
+          if [[ ${#prior[@]} -gt 0 && "$(cat build/jitter/alerts.json)" != '[]' ]]; then
+            JITTER_OUT=build/jitter/candidate-repeat.json node tests/jitter/run.cjs
+            JITTER_WEB_ROOT=.jitter-baseline/web JITTER_OUT=build/jitter/base-repeat.json node tests/jitter/run.cjs
+            JITTER_CONFIRM_ALERTS=build/jitter/alerts.json node tests/jitter/compare.cjs build/jitter/candidate-repeat.json build/jitter/base-repeat.json
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: canvas-jitter-${{ matrix.os }}-${{ matrix.viewport }}
+          path: build/jitter/*.json
+
   windows:
     name: Windows x64 portable
     runs-on: windows-2022
@@ -67,6 +136,36 @@ jobs:
         run: .\gradlew.bat --no-daemon --stacktrace -PdesktopOnly=true :shared:desktopTest :desktop:test :desktop:packagePortable
       - name: Check the launcher, runtime and offline workspace
         run: python .github/scripts/check-package.py windows desktop/build/distributions/LectureAtlas-windows-amd64-portable.zip
+      - name: Launch the delivered Windows ZIP and verify persistent ink and references
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci --prefix tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $candidate = Join-Path $env:RUNNER_TEMP 'atlas-candidate'
+          $profile = Join-Path $env:RUNNER_TEMP 'atlas-upgrade-profile'
+          Expand-Archive desktop/build/distributions/LectureAtlas-windows-amd64-portable.zip $candidate
+          $mode = 'both'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $prior = gh release list --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' | Where-Object { $_ -ne $env:GITHUB_REF_NAME } | Select-Object -First 1
+            if ($prior) {
+              $old = Join-Path $env:RUNNER_TEMP 'atlas-prior'
+              gh release download $prior --pattern '*windows-x64.zip' --output "$old.zip"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              Expand-Archive "$old.zip" $old
+              node tests/package-smoke/windows.cjs "$old/LectureAtlas/LectureAtlas.exe" $profile seed
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              $mode = 'verify'
+            }
+          }
+          $env:ATLAS_SMOKE_EXPORT = Join-Path $env:RUNNER_TEMP 'windows-source.atlas'
+          node tests/package-smoke/windows.cjs "$candidate/LectureAtlas/LectureAtlas.exe" $profile $mode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-library-fixture
+          path: ${{ runner.temp }}/windows-source.atlas
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-portable
@@ -76,6 +175,7 @@ jobs:
 
   android:
     name: Android APK
+    needs: windows
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -93,6 +193,51 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace :app:lintRelease :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
       - name: Check the release APK and offline workspace
         run: python3 .github/scripts/check-package.py android app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Test installed Android UI and stylus routing
+        env:
+          ANDROID_SERIAL: emulator-5554
+        run: |
+          bash .github/scripts/start-emulator.sh
+          ./gradlew :app:connectedDebugAndroidTest
+          adb install -r app/build/outputs/apk/debug/app-debug.apk
+          python3 .github/scripts/android-smoke.py both
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Measure the installed tablet WebView with 1,000 strokes
+        env:
+          JITTER_ANDROID_SERIAL: emulator-5554
+          JITTER_STRESS: '1'
+          JITTER_STROKE_TIMING: '1'
+          JITTER_INPUT: pen
+          JITTER_ROUNDS: '30'
+          JITTER_OUT: build/jitter/android.json
+        run: |
+          npm ci --prefix tests
+          adb -s "$JITTER_ANDROID_SERIAL" shell pm clear com.lectureboard.workspace
+          adb -s "$JITTER_ANDROID_SERIAL" shell am start -W -n com.lectureboard.workspace/.MainActivity
+          node tests/jitter/run.cjs
+          node tests/jitter/compare.cjs "$JITTER_OUT"
+          JITTER_COLD=1 JITTER_OUT=build/jitter/android-cold.json node tests/jitter/run.cjs
+          node tests/jitter/compare.cjs build/jitter/android-cold.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: android-webview-jitter
+          path: build/jitter/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-library-fixture
+          path: build/exchange
+      - name: Edit the Windows Library on Android
+        env:
+          ANDROID_SERIAL: emulator-5554
+        run: node tests/package-smoke/archive.cjs build/exchange/windows-source.atlas build/exchange/android-edited.atlas
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-library-fixture
+          path: build/exchange/android-edited.atlas
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-release-input
@@ -106,17 +251,47 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  archive-return:
+    name: Restore the Android edit on Windows
+    needs: android
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-library-fixture
+          path: build/exchange
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-portable
+          path: build/exchange
+      - name: Open the restored ink, Board reference and edited Note
+        shell: pwsh
+        run: |
+          npm ci --prefix tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = Join-Path $env:RUNNER_TEMP 'atlas-exchange'
+          Expand-Archive build/exchange/LectureAtlas-windows-amd64-portable.zip $app
+          $env:ATLAS_SMOKE_IMPORT = 'build/exchange/android-edited.atlas'
+          node tests/package-smoke/windows.cjs "$app/LectureAtlas/LectureAtlas.exe" (Join-Path $env:RUNNER_TEMP 'atlas-exchange-profile') verify
+
   release:
     name: Sign and publish GitHub Release
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: [validate, windows, android]
+    needs: [validate, windows, android, jitter, archive-return]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-portable
@@ -148,6 +323,23 @@ jobs:
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep '^package:' "$RUNNER_TEMP/badging.txt" | grep -F "versionName='$VERSION'"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then exit 1; fi
+      - name: Exercise the signed candidate and upgrade the previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_SERIAL: emulator-5554
+        run: |
+          bash .github/scripts/start-emulator.sh
+          prior=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName | jq -r --arg tag "$GITHUB_REF_NAME" '[.[] | select(.tagName != $tag)][0].tagName // empty')
+          if [[ -n "$prior" ]]; then
+            gh release download "$prior" --pattern '*android.apk' --output "$RUNNER_TEMP/prior.apk"
+            adb install "$RUNNER_TEMP/prior.apk"
+            python3 .github/scripts/android-smoke.py seed
+            adb install -r "dist/LectureAtlas-$VERSION-android.apk"
+            python3 .github/scripts/android-smoke.py verify
+          else
+            adb install "dist/LectureAtlas-$VERSION-android.apk"
+            python3 .github/scripts/android-smoke.py both
+          fi
       - name: Publish the verified packages
         env:
           GH_TOKEN: ${{ github.token }}

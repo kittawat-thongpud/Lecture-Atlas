@@ -19,6 +19,7 @@
   const submit = form.querySelector('[type="submit"]');
   const errorText = form.querySelector('[role="alert"]');
   const apps = window.lectureTheme.apps;
+  const workspace = window.lectureWorkspace;
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const actionNames = { canvas: 'New Canvas', map: 'New Board' };
   let scope = 'library', folderId = null, query = '';
@@ -72,7 +73,7 @@
     for (const group of groups.values()) (groups.get(group.parentId)?.children || roots).push(group);
     for (const doc of documents) {
       if (selectedScope !== 'library' && doc.kind !== selectedScope) continue;
-      const group = groups.get(storage.assignments.get(doc.kind + '/' + doc.id));
+      const group = groups.get(storage.assignments.get(workspace.sourceKey(doc)));
       const searchable = normalize([doc.title, doc.notebook, ...(doc.tags || [])].filter(Boolean).join(' '));
       (group?.documents || ungrouped).push({ doc, searchable });
     }
@@ -170,14 +171,37 @@
 
   const previewSources = new WeakMap();
   let referenceSources = new Map();
+  const visiblePreviews = new Set();
+  let previewFrame;
+  let pendingPreviewSave;
+  function schedulePreview() {
+    if (pendingPreviewSave || previewFrame !== undefined || !visiblePreviews.size || page.hidden) return;
+    // Start one tile per display frame. Canvas thumbnails and embedded HTML
+    // shouldn't all begin decoding when the Library first becomes interactive.
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = undefined;
+      const surface = visiblePreviews.values().next().value;
+      if (!surface || page.hidden || pendingPreviewSave) return;
+      visiblePreviews.delete(surface);
+      previewObserver.unobserve(surface);
+      const doc = previewSources.get(surface);
+      if (doc && surface.isConnected) fillPreview(surface,doc).catch(() => {});
+      schedulePreview();
+    });
+  }
   const previewObserver = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) {
-      if (!isIntersecting) continue;
-      previewObserver.unobserve(target);
-      const doc = previewSources.get(target);
-      if (doc) fillPreview(target, doc).catch(() => {});
+      if (isIntersecting && target.isConnected) visiblePreviews.add(target);
+      else visiblePreviews.delete(target);
     }
+    schedulePreview();
   }, { rootMargin: '120px' });
+  function resetPreviewQueue() {
+    previewObserver.disconnect();
+    visiblePreviews.clear();
+    if (previewFrame !== undefined) cancelAnimationFrame(previewFrame);
+    previewFrame = undefined;
+  }
 
   const previewTickets = new WeakMap();
   function displayPreview(surface, content) {
@@ -188,7 +212,7 @@
   async function fillPreview(surface, doc) {
     const ticket = Symbol();
     previewTickets.set(surface, ticket);
-    surface.dataset.previewSource = window.lecturePreviews.sourceKey(doc);
+    surface.dataset.previewSource = workspace.sourceKey(doc);
     const content = await window.lecturePreviews.element(doc, referenceSources);
     if (previewTickets.get(surface) === ticket && surface.isConnected && !page.hidden) displayPreview(surface, content);
   }
@@ -204,10 +228,7 @@
     const card = element('div', 'lc-doc');
     card.dataset.itemKind = doc.kind;
     card.dataset.itemId = doc.id;
-    const open = button('lc-doc-open', () => {
-      if (doc.open) doc.open();
-      else window.lectureMiniApps.open(doc.kind, doc.id, 'library');
-    });
+    const open = button('lc-doc-open', () => workspace.documents.open(doc, 'library'));
     const cover = element('span', 'lc-tile-preview');
     cover.setAttribute('aria-hidden', 'true');
     cover.append(window.lectureTheme.icon(doc.kind, 'lc-type-art'));
@@ -275,14 +296,25 @@
     for (const group of folder?.children || catalog.roots) {
       if (group.visible && (!words.length || searchBranch(group))) albums.push(group);
     }
-    previewObserver.disconnect();
+    resetPreviewQueue();
     results.replaceChildren(section(folder ? 'Documents' : 'Unfiled', direct, documentCard,
       words.length ? 'No matching documents.' : (folder ? 'No documents in this folder.' : 'No unfiled documents yet.'), 'lc-docs'),
       section('Folders', albums, groupCard, words.length ? 'No matching folders.' : 'No folders yet.', 'lc-albums'));
   }
 
-  async function render() {
+  async function render({previewsAfter} = {}) {
     const ticket = ++generation;
+    if (previewsAfter) {
+      // Show the cards immediately. Their decoders can use the saved revision
+      // once the outgoing editor has finished its write.
+      pendingPreviewSave = previewsAfter;
+      const resume = () => {
+        if (pendingPreviewSave !== previewsAfter) return;
+        pendingPreviewSave = undefined;
+        schedulePreview();
+      };
+      previewsAfter.then(resume,resume);
+    }
     const selectedScope = scope;
     header();
     results.setAttribute('aria-busy', 'true');
@@ -293,15 +325,10 @@
       updateActions();
     }
     try {
-      await window.lectureCanvas.ready;
-      const canvases = ['library', 'canvas', 'map'].includes(selectedScope) ? window.lectureCanvas.catalog() : [];
-      const boards = ['library', 'map'].includes(selectedScope) ? window.lectureBoard.catalog() : [];
       const allTypes = ['library', 'map'].includes(selectedScope);
-      const readMini = allTypes || !!apps[selectedScope].create;
-      const [mini, storage] = await Promise.all([
-        readMini ? window.lectureMiniApps.catalog(allTypes ? undefined : selectedScope) : [],
-        window.lectureGroups.ensureCanvasGroups(canvases).then(() => window.lectureGroups.read())
-      ]);
+      const documents = await workspace.documents.list({kind: allTypes ? undefined : selectedScope});
+      await window.lectureGroups.ensureCanvasGroups(documents.filter(doc => doc.kind === 'canvas'));
+      const storage = await window.lectureGroups.read();
       if (ticket !== generation || page.hidden) return;
       if (storage.deleting.length) {
         catalog = null;
@@ -313,8 +340,8 @@
         return;
       }
       releaseImages();
-      referenceSources = new Map([...canvases, ...mini].map(doc => [window.lecturePreviews.sourceKey(doc), doc]));
-      catalog = index([...canvases, ...boards, ...mini], storage, selectedScope);
+      referenceSources = workspace.documents.referenceIndex(documents);
+      catalog = index(documents, storage, selectedScope);
       if (folderId && !activeFolder()) { folderId = null; query = ''; }
       status.textContent = '';
       draw();
@@ -369,9 +396,7 @@
     updateActions();
     status.textContent = '';
     try {
-      if (kind === 'canvas') await window.lectureCanvas.create(folderId);
-      else if (kind === 'map') await window.lectureBoard.create(folderId);
-      else await window.lectureMiniApps.create(kind, folderId, { fromFile });
+      await workspace.documents.create(kind, folderId, {fromFile});
     } catch (error) {
       if (!page.hidden && action.scope === scope && action.folderId === folderId) status.textContent = error.message || 'Couldn’t create this document.';
     } finally {
@@ -435,6 +460,7 @@
   for (const [kind, label] of [['pdf', 'PDF document'], ['html', 'HTML file'], ['note', 'Text file (.txt)']]) {
     find('#lc-upload-menu').append(option(kind, label, apps[kind].art, () => launch(kind, true)));
   }
+  find('#lc-upload-menu').append(option('backup', 'Library backup…', 'save', () => window.lectureRecovery.openBackup()));
   toolbar.addEventListener('keydown', event => {
     if (event.key === 'Escape' && closeTool(true)) {
       event.preventDefault();
@@ -527,13 +553,7 @@
   }
   async function finishDeletions(keys) {
     for (const key of keys) {
-      const split = key.indexOf('/');
-      const kind = key.slice(0, split), id = key.slice(split + 1);
-      const owner = kind === 'map' ? window.lectureBoard : kind === 'canvas' ? window.lectureCanvas : window.lectureMiniApps;
-      await owner.remove(id);
-      if (kind === 'note') await window.lectureBoardReference.forgetNote(id);
-      await window.lectureGroups.unassign(kind, id);
-      window.lecturePreviews.committed({ kind, id });
+      await workspace.documents.remove(workspace.parseKey(key));
     }
   }
 
@@ -574,11 +594,12 @@
     const { target, opener } = itemActions;
     itemActions.dismiss();
     deletionTarget = { ...target, opener };
-    deleteDialog.querySelector('h2').textContent = 'Delete “' + target.title + '”?';
+    deleteDialog.querySelector('h2').textContent = 'Move “' + target.title + '” to Trash?';
     deleteDialog.querySelector('.lc-delete-message').textContent = target.kind === 'folder'
-      ? 'This will permanently delete this folder, its subfolders, and all documents inside.'
-      : target.kind === 'map' ? 'This will permanently delete this Board. Its source documents will stay in your Library.'
-      : 'This will permanently delete this document from your Library.';
+      ? 'You can restore this folder, its subfolders, and all documents inside from Trash.'
+      : target.kind === 'map' ? 'You can restore this Board from Trash. Its source documents stay in your Library.'
+      : 'You can restore this document and its Board references from Trash.';
+    deleteDialog.querySelector('[value="delete"]').textContent = 'Move to Trash';
     deleteDialog.querySelector('[role="alert"]').hidden = true;
     deleteDialog.returnValue = '';
     deleteDialog.querySelector('[value="delete"]').disabled = false;
@@ -591,7 +612,7 @@
     if (!target || event.submitter.disabled) return;
     event.submitter.disabled = true;
     try {
-      await window.lectureGroups.markDeleted(target.kind, target.id);
+      await window.lectureGroups.moveToTrash(target);
       if (deleteDialog.open && deletionTarget === target) deleteDialog.close('delete');
       cutItem = null;
       if (!page.hidden) await render();
@@ -628,7 +649,7 @@
   function leave() {
     itemActions?.dismiss();
     resetDrag();
-    previewObserver.disconnect();
+    resetPreviewQueue();
     results.replaceChildren();
     releaseImages();
   }

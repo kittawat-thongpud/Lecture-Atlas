@@ -180,6 +180,7 @@
     configuration.onclose = () => trigger.focus();
     menu.append(menuAction('Configuration', 'settings', () => configure ? configure(trigger) : window.lecturePanels.showDialog(configuration)),
       menuAction('Rename', 'pencil', () => { name.focus(); name.select(); }));
+    menu.append(menuAction('Links and sharing', 'library', () => window.lectureLinks.panel()));
     if (output) menu.append(...window.lectureOutput.buttons(output, closeMenu));
     const expand = menuAction('Expand editor', 'resize');
     expand.dataset.workspaceExpand = '';

@@ -9,3 +9,4 @@ local.properties
 *.p12
 .env
 .env.*
+/atlas-sync-data/
