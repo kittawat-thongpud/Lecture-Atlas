@@ -8,8 +8,9 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "com.lectureboard.workspace"
 ACTIVITY = PACKAGE + "/.MainActivity"
-TITLE = "packagesmokenote"
-BODY = "keptafterrelaunch"
+# Numeric fixtures are unaffected by the emulator keyboard's capitalization.
+TITLE = "879401623"
+BODY = "5632849170"
 # Older Android WebViews expose the value of an input without its accessible name.
 EDITABLE_VALUES = {"Document title": "Untitled note", "Note body": "", "Search Library": ""}
 
@@ -21,7 +22,10 @@ def find(label, editable=False):
     root = None
     while time.monotonic() < deadline:
         try:
-            adb("shell", "uiautomator", "dump", "/data/local/tmp/atlas-smoke.xml")
+            dump = adb("shell", "uiautomator", "dump", "/data/local/tmp/atlas-smoke.xml")
+            if "null root node" in dump:
+                time.sleep(.2)
+                continue
         except subprocess.CalledProcessError as error:
             if error.returncode != 137:
                 raise
