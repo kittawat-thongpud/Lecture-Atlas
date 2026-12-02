@@ -8,8 +8,8 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "com.lectureboard.workspace"
 ACTIVITY = PACKAGE + "/.MainActivity"
-TITLE = "PackageSmokeNote"
-BODY = "KeptAfterRelaunch"
+TITLE = "packagesmokenote"
+BODY = "keptafterrelaunch"
 # Older Android WebViews expose the value of an input without its accessible name.
 EDITABLE_VALUES = {"Document title": "Untitled note", "Note body": "", "Search Library": ""}
 
