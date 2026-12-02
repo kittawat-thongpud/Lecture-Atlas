@@ -190,14 +190,25 @@ jobs:
       - name: Install Android SDK packages
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"'
       - name: Lint, test and build APKs
-        run: ./gradlew --no-daemon --stacktrace :app:lintRelease :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/android-build.log"
+          for delay in 20 60 0; do
+            if ./gradlew --no-daemon --stacktrace :app:lintRelease :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$delay" == 0 ]] || ! grep -q 'status code 429' "$log"; then
+              exit 1
+            fi
+            sleep "$delay"
+          done
       - name: Check the release APK and offline workspace
         run: python3 .github/scripts/check-package.py android app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Test installed Android UI and stylus routing
         env:
           ANDROID_SERIAL: emulator-5554
         run: |
-          bash .github/scripts/start-emulator.sh
+          source .github/scripts/start-emulator.sh
           ./gradlew :app:connectedDebugAndroidTest
           adb install -r app/build/outputs/apk/debug/app-debug.apk
           python3 .github/scripts/android-smoke.py both
@@ -328,7 +339,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ANDROID_SERIAL: emulator-5554
         run: |
-          bash .github/scripts/start-emulator.sh
+          source .github/scripts/start-emulator.sh
           prior=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName | jq -r --arg tag "$GITHUB_REF_NAME" '[.[] | select(.tagName != $tag)][0].tagName // empty')
           if [[ -n "$prior" ]]; then
             gh release download "$prior" --pattern '*android.apk' --output "$RUNNER_TEMP/prior.apk"

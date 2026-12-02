@@ -19,7 +19,7 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = 43
+        versionCode = 44
         versionName = providers.gradleProperty("lectureAtlasVersion").get()
     }
 
