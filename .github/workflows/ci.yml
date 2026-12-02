@@ -176,6 +176,8 @@ jobs:
   android:
     name: Android APK
     needs: windows
+    env:
+      ATLAS_USE_MAVEN_MIRROR: 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
