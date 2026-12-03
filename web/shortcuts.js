@@ -8,7 +8,7 @@
       nextBrush: 'Next writing tool', previousBrush: 'Previous writing tool', toggleEraser: 'Toggle eraser',
       nextColor: 'Next ink color', palette: 'Open color picker', settings: 'Tool properties',
       slideUp: 'Increase stroke width', slideDown: 'Decrease stroke width',
-      undo: 'Undo', redo: 'Redo', delete: 'Delete selection'
+      undo: 'Undo', redo: 'Redo', copy: 'Copy selection', paste: 'Paste selection', delete: 'Delete selection'
     },
     pdf: { slideUp: 'Previous page', slideDown: 'Next page' }
   };
@@ -20,7 +20,7 @@
     canvas: { squeeze: 'toggleEraser', doubleTap: 'toggleEraser', slideUp: 'slideUp', slideDown: 'slideDown', primary: 'nextBrush', primaryDouble: 'toggleEraser', secondary: 'nextColor' },
     pdf: { squeeze: '', doubleTap: '', slideUp: 'slideUp', slideDown: 'slideDown' }
   };
-  const keyDefaults = { 'workspace.back': 'Alt+ArrowLeft', 'workspace.pan': 'Space', 'library.cut': 'Mod+KeyX', 'library.paste': 'Mod+KeyV', 'canvas.delete': 'Delete' };
+  const keyDefaults = { 'workspace.back': 'Alt+ArrowLeft', 'workspace.pan': 'Space', 'library.cut': 'Mod+KeyX', 'library.paste': 'Mod+KeyV', 'canvas.copy': 'Mod+KeyC', 'canvas.paste': 'Mod+KeyV', 'canvas.delete': 'Delete' };
   const keyIds = Object.entries(commands).flatMap(([scope, actions]) => Object.keys(actions).map(action => scope + '.' + action));
   const scopeNames = { workspace: 'Workspace', library: 'Library', canvas: 'Canvas', pdf: 'PDF' };
   const editable = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
@@ -54,13 +54,20 @@
       if (/^[a-z]$/i.test(key)) code = 'Key' + key.toUpperCase();
       else if (/^\d$/.test(key)) code = 'Digit' + key;
       else code = key === ' ' ? 'Space' : key;
+      if (!supportedCode.test(code)) {
+        const legacy = {8:'Backspace',46:'Delete',67:'KeyC',86:'KeyV'};
+        code = legacy[event.keyCode] || code;
+      }
     }
     if (!supportedCode.test(code)) return '';
     return [event.ctrlKey || event.metaKey ? 'Mod' : '', event.altKey ? 'Alt' : '', event.shiftKey ? 'Shift' : '', code].filter(Boolean).join('+');
   }
   function matches(id, event) {
     const value = keyFor(id);
-    return !!value && !event.defaultPrevented && !event.isComposing && value === chord(event);
+    if (!value || event.defaultPrevented || event.isComposing) return false;
+    const pressed = chord(event);
+    return pressed === value || (id === 'canvas.delete' && value === 'Delete' && pressed === 'Backspace'
+      && !keyIds.some(other => other !== id && contexts(other).includes('canvas') && keyFor(other) === pressed));
   }
   function typing(event) { return !!event.target?.closest?.(editable); }
   function contexts(id) {
@@ -76,7 +83,7 @@
     for (const button of document.querySelectorAll('[data-shortcut-hint]')) {
       const value = keyFor(button.dataset.shortcutHint);
       const hint = button.querySelector('kbd');
-      hint.textContent = display(value);
+      hint.textContent = button.dataset.shortcutHint === 'canvas.delete' && value === 'Delete' ? 'Del / Backspace' : display(value);
       hint.hidden = !value;
       if (!value) { button.removeAttribute('aria-keyshortcuts'); continue; }
       const key = value.replace(/(?:Key|Digit)([A-Z0-9])$/, '$1');

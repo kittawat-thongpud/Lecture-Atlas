@@ -10,7 +10,13 @@
 #lecture-app-ui .atlas-results button { text-align:start; overflow-wrap:anywhere; }
 #lecture-app-ui .atlas-note-links { display:flex; align-items:center; gap:.25rem; overflow:auto; }
 #lecture-app-ui .atlas-note-links[hidden] { display:none; }
-#lecture-app-ui .lm-writing:has(.atlas-note-links:not([hidden])) { grid-template-rows:auto minmax(0,1fr); }
+#lecture-app-ui .atlas-note-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-block:4px; }
+#lecture-app-ui .atlas-note-tools button { min-height:35px; padding:5px 9px; }
+#lecture-app-ui .atlas-note-marks { display:flex; flex-wrap:wrap; gap:5px; }
+#lecture-app-ui .lm-writing:has(.atlas-note-tools) { grid-template-rows:auto minmax(0,1fr); }
+#lecture-app-ui .atlas-tag-excerpt { max-height:5em; overflow:auto; color:var(--muted); }
+#lecture-app-ui .lui-text-tags { position:absolute; inset:0; z-index:2; pointer-events:none; overflow:hidden; }
+#lecture-app-ui .lui-text-tag { position:absolute; top:max(0px,calc(var(--tag-anchor-y) - 1lh - 4px)); color:var(--brand); background:var(--chrome); border:1px solid var(--brand-line); border-radius:4px; padding:1px 5px; font:650 12px/1.4 system-ui; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
 #lecture-app-ui .lm-pdf-sheet { position:relative; }
 #lecture-app-ui .lm-pager { z-index:3; }
 #lecture-app-ui .atlas-pdf-text { position:absolute; inset:0; overflow:hidden; pointer-events:none; }

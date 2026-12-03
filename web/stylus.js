@@ -4,10 +4,12 @@
   const editors = new Map();
   let port, lastScope;
   let rotation = null, preview = true;
-  function activeEditor() {
+  function activeEditor(event) {
     if (document.hidden) return;
     for (const [element, editor] of editors) {
-      if (element.isConnected && !element.closest('[hidden], [inert]') && window.lecturePanels.allows(element)) return editor;
+      if (!element.isConnected || element.closest('[hidden], [inert]')) continue;
+      if (window.lecturePanels.allows(element)
+        || (event && element.contains(event.target) && window.lecturePanels.allows(event.target))) return editor;
     }
   }
   function sync() {
@@ -46,7 +48,7 @@
     }
   }
   document.addEventListener('keydown', event => {
-    const editor = activeEditor();
+    const editor = activeEditor(event);
     if (!editor || event.isComposing) return;
     const action = window.lectureShortcuts.editorKey(editor.kind, event);
     if (action && event.repeat && !['slideUp', 'slideDown'].includes(action)) { event.preventDefault(); return; }

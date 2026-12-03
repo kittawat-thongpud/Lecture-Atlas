@@ -83,6 +83,7 @@
         <h2 id="settings-title">Settings</h2>
         <nav class="settings-categories" aria-label="Settings categories">
           <button type="button" class="settings-section" data-settings-section="appearance" aria-controls="appearance-options" aria-pressed="true" aria-label="Appearance" title="Appearance"><span data-art="palette" aria-hidden="true"></span><span>Appearance</span></button>
+          <button type="button" class="settings-section" data-settings-section="recognition" aria-controls="recognition-options" aria-pressed="false" aria-label="Shape recognition" title="Shape recognition"><span data-art="lasso" aria-hidden="true"></span><span>Shape recognition</span></button>
           <button type="button" class="settings-section" data-settings-section="shortcuts" aria-controls="shortcut-options" aria-pressed="false" aria-label="Shortcuts" title="Shortcuts"><span data-art="settings" aria-hidden="true"></span><span>Shortcuts</span></button>
         </nav>
       </aside>
@@ -108,6 +109,13 @@
             </button>
           </div>
         </fieldset>
+        </div>
+        <div id="recognition-options" hidden>
+          <label for="recognition-kind">Shape</label>
+          <select id="recognition-kind"></select>
+          <label for="recognition-similarity">Minimum similarity</label>
+          <div class="lui-similarity-row"><input id="recognition-similarity" type="range" min="65" max="100" step="1"><output for="recognition-similarity"></output></div>
+          <button type="button" class="lui-quiet" id="recognition-default">Reset this shape</button>
         </div>
         <div id="shortcut-options" hidden>
           <div class="shortcut-filters">
@@ -172,6 +180,7 @@
         <div class="lui-paper-ruling" aria-hidden="true"></div>
         <canvas class="lui-highlight-ink" aria-hidden="true"></canvas>
         <canvas class="lui-ink" aria-label="Canvas ink"></canvas>
+        <div class="lui-text-tags" aria-label="Tags on this page"></div>
         <canvas class="lui-live-ink" aria-hidden="true"></canvas>
         <div class="lui-inline-text" hidden>
           <textarea aria-label="Canvas text box" placeholder="Type here…" rows="1" maxlength="1500" spellcheck="false"></textarea>
@@ -292,8 +301,8 @@
     <section class="lui-context-menu" aria-label="Selection actions" hidden>
       <div class="lui-context-options">
         <p class="lui-context-selection" hidden></p>
-        <button type="button" data-action="context-copy"><span class="lui-action-art" data-art="copy" aria-hidden="true"></span>Copy</button>
-        <button type="button" data-action="context-paste"><span class="lui-action-art" data-art="paste" aria-hidden="true"></span>Paste</button>
+        <button type="button" data-action="context-copy" data-shortcut-hint="canvas.copy"><span class="lui-action-art" data-art="copy" aria-hidden="true"></span>Copy<kbd aria-hidden="true"></kbd></button>
+        <button type="button" data-action="context-paste" data-shortcut-hint="canvas.paste"><span class="lui-action-art" data-art="paste" aria-hidden="true"></span>Paste<kbd aria-hidden="true"></kbd></button>
         <button type="button" data-action="context-resize" aria-expanded="false"><span class="lui-action-art" data-art="resize" aria-hidden="true"></span>Resize<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
         <button type="button" data-action="context-rotate" aria-expanded="false"><span class="lui-action-art" data-art="rotate" aria-hidden="true"></span>Rotate<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
         <button type="button" data-action="context-properties" hidden><span data-art="settings" aria-hidden="true"></span>Properties</button>
@@ -302,6 +311,7 @@
         <button type="button" data-action="context-recognize"><span class="lui-action-art" data-art="scan" aria-hidden="true"></span>Pattern recognition</button>
         <button type="button" data-action="context-text"><span data-art="handwriting-to-text" aria-hidden="true"></span>Convert to Text</button>
         <button type="button" data-action="context-equation"><span class="lui-action-art" data-art="equation" aria-hidden="true"></span><span class="lui-equation-action-label">Convert to Equation</span></button>
+        <button type="button" data-action="context-text-tags" hidden><span class="lui-action-art" data-art="text" aria-hidden="true"></span>Tag text</button>
         <button type="button" data-action="context-edit-image" hidden><span data-art="crop" aria-hidden="true"></span>Edit image</button>
         <button type="button" data-action="context-create-image" hidden><span data-art="gallery" aria-hidden="true"></span>Create image from selection</button>
         <hr>
@@ -534,6 +544,7 @@
           <div class="lui-recognition-timing" hidden>
             <div class="lui-config-field"><label for="lui-hold-time">Hold time</label><output for="lui-hold-time">0.8 s</output><input id="lui-hold-time" type="range" min="300" max="2500" step="100" value="800"></div>
             <p>Hold the tip still after drawing a shape.</p>
+            <button type="button" class="lui-quiet" id="lui-shape-system-settings">Shape recognition settings…</button>
           </div>
           <output class="lui-recognition-result" hidden></output>
         </div>
@@ -555,6 +566,8 @@
   <dialog id="lui-color-picker" class="lui-dialog lui-color-dialog" aria-labelledby="lui-color-title">
     <div class="lui-notebook-form">
       <h2 id="lui-color-title">More paper colors</h2>
+      <div class="lui-color-tray" role="group" aria-label="Saved colors"></div>
+      <label class="lui-option-check lui-tray-save" hidden><input id="lui-save-swatch" type="checkbox"> Save color to selected swatch</label>
       <div class="lui-color-spectrum" aria-hidden="true"><span class="lui-color-marker"></span></div>
       <div class="lui-config-field lui-color-hue"><label for="lui-color-hue">Hue</label><input id="lui-color-hue" type="range" min="0" max="359" step="1"></div>
       <details class="lui-color-sliders">

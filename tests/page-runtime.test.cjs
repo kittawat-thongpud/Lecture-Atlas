@@ -1,5 +1,17 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const {setTimeout:delay} = require('node:timers/promises');
+
+async function eventually(read, accept) {
+  const deadline=Date.now()+6000;
+  let result;
+  do {
+    result=await read();
+    if (accept(result)) return result;
+    await delay(50);
+  } while (Date.now()<deadline);
+  assert.fail('Expected saved Canvas state, received '+JSON.stringify(result));
+}
 const { chromium } = require('playwright');
 const { createPreviewServer } = require('../preview.cjs');
 
@@ -270,7 +282,7 @@ test('pages belong to one Canvas, insert after the current page and reopen with 
   await button(page, 'Add page').click();
   await count('2 of 2').waitFor();
   assert.equal(await page.locator('[data-action="undo-ink"]').isDisabled(), true);
-  assert.equal(await page.locator('.lui-board-world').getAttribute('data-paper'),'grid');
+  assert.equal(await page.locator('.lui-board-world').getAttribute('data-paper'),'blank');
   await draw(400);
   await count('2 of 2').click();
   const list = page.getByRole('region', {name:'Pages',exact:true});
@@ -298,11 +310,12 @@ test('pages belong to one Canvas, insert after the current page and reopen with 
   assert.equal(await undo.isEnabled(), true);
   assert.deepEqual(await page.evaluate(() => window.lectureCanvas.catalog().map(doc=>doc.id)), ['book/1','book/2']);
   const state = await page.evaluate(() => window.lectureCanvasStorage.read());
-  const first = state.notebooks[0].details[1];
+  const [first, second, third] = await page.evaluate(() => window.lectureCanvas.catalog()[0].pageIds);
   const ink = new Map(state.ink);
-  assert.equal(ink.get('book/1').length, 1);
-  assert.equal(ink.get('book/1/pages/' + first.extraPages[0].id).length, 0);
-  assert.equal(ink.get('book/1/pages/' + first.extraPages[1].id).length, 1);
+  assert.equal(first, 'book/1');
+  assert.equal(ink.get(first).length, 1);
+  assert.equal(ink.get(second).length, 0);
+  assert.equal(ink.get(third).length, 1);
   const [cover, last] = await page.evaluate(async () => {
     const [doc] = window.lectureCanvas.catalog();
     return Promise.all([doc.pagePreview(1), doc.pagePreview(3)]);
@@ -694,7 +707,7 @@ for (const kind of ['Board','Canvas']) test(kind + ' selection handles keep thei
   const original = await frame.boundingBox();
   const pivot = point(original);
   async function handles() {
-    return frame.evaluate(el => [...el.querySelectorAll('button')].map(button => {
+    return frame.evaluate(el => [...el.querySelectorAll('[data-selection-handle]')].map(button => {
       const r = button.getBoundingClientRect(), x = r.left + r.width/2, y = r.top + r.height/2;
       const glyph = button.firstElementChild ? getComputedStyle(button.firstElementChild) : getComputedStyle(button,'::after');
       const hit = document.elementFromPoint(x,y);
@@ -1405,4 +1418,158 @@ test('Fountain nib follows pen twist in hover, saved ink and reopened ink', asyn
   await page.getByRole('button',{name:/^Untitled canvas /}).click();
   await page.waitForFunction(() => document.querySelector('.lui-ink').width > 0);
   assert.deepEqual([await orientation(380),await orientation(520)], [1,-1]);
+});
+
+test('Canvas keyboard operations copy across pages and delete with both shortcuts', async t => {
+  const page=await workspace(t);
+  await create(page,'New Canvas');
+  await button(page,'Insert').click();
+  await button(page,'Insert shape').click();
+  await button(page,'Arrow').click();
+  await page.keyboard.press('Control+c');
+  await page.getByText('1 copied',{exact:true}).waitFor();
+  await button(page,'Add page').click();
+  await page.keyboard.press('Control+v');
+  await page.getByText('1 pasted',{exact:true}).waitFor();
+  const saved=async count=>{
+    await eventually(()=>page.evaluate(async()=>{
+      const current=lectureCanvas.location().at.pageId;
+      const data=await lectureCanvasStorage.read();
+      return (new Map(data.ink).get(current) || []).length;
+    }),actual=>actual===count);
+  };
+  await saved(1);
+  await page.keyboard.press('Backspace');
+  await saved(0);
+  await page.keyboard.press('Control+v');
+  await saved(1);
+  await page.keyboard.press('Delete');
+  await saved(0);
+  await button(page,'Insert').click();
+  await button(page,'Insert text').click();
+  const textField=page.getByLabel('Canvas text box');
+  await textField.fill('Text');
+  await textField.press('End');
+  await textField.press('Backspace');
+  assert.equal(await textField.inputValue(),'Tex');
+});
+
+test('Canvas pages can drag, duplicate and rename while retaining linked page IDs', async t => {
+  const page=await workspace(t);
+  await create(page,'New Canvas');
+  const first=await page.evaluate(()=>lectureCanvas.location().at.pageId);
+  await page.mouse.move(175,295);await page.mouse.down();await page.mouse.move(248,335,{steps:5});await page.mouse.up();
+  await button(page,'Add page').click();
+  const second=await page.evaluate(()=>lectureCanvas.location().at.pageId);
+  await button(page,'Pages, page 2 of 2').click();
+  const grip=await button(page,'Reorder page 1').boundingBox(), target=await button(page,'Page 2').boundingBox();
+  await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();
+  await page.mouse.move(target.x+target.width/2,target.y+target.height/2,{steps:6});await page.mouse.up();
+  await button(page,'Pages, page 1 of 2').waitFor();
+  assert.deepEqual(await page.evaluate(()=>lectureCanvas.catalog()[0].pageIds),[second,first]);
+  await button(page,'Page 2').click({button:'right'});
+  await button(page,'Duplicate page').click();
+  await button(page,'Pages, page 3 of 3').waitFor();
+  const third=await page.evaluate(()=>lectureCanvas.location().at.pageId);
+  assert(![first,second].includes(third));
+  await button(page,'Pages, page 3 of 3').click();
+  await button(page,'Page 3').click({button:'right'});
+  await page.getByLabel('Page name').fill('Practice');
+  await button(page,'Rename page').click();
+  await button(page,'Pages, page 3 of 3').click();
+  await button(page,'Continuous').click();
+  assert.equal(await page.locator('.lui-board-world').evaluate(el=>getComputedStyle(el,'::after').borderTopWidth),'2px');
+  await button(page,'Back').click();
+  const snapshot=await page.evaluate(async()=>{
+    await lectureCanvas.whenSaved();
+    const data=await lectureCanvasStorage.read();
+    return {entries:data.ink,ids:lectureCanvas.catalog()[0].pageIds};
+  });
+  assert.deepEqual(snapshot.ids,[second,first,third]);
+  const ink=new Map(snapshot.entries);
+  assert.equal(ink.get(second).length,0);
+  assert.deepEqual(ink.get(first),ink.get(third));
+});
+
+test('Arrows stretch without changing head size and polygons resize independently by axis', async t => {
+  const page=await workspace(t);
+  await create(page,'New Canvas');
+  await button(page,'Insert').click();
+  await button(page,'Insert shape').click();
+  await button(page,'Arrow').click();
+  function currentShape() {
+    return page.evaluate(async()=>{
+      await lectureCanvas.whenSaved();
+      const data=await lectureCanvasStorage.read();
+      return data?.ink?.[0]?.[1]?.at(-1);
+    });
+  }
+  const before=await eventually(currentShape,Boolean);
+  const tip=await page.getByRole('button',{name:'Drag end to change length'}).boundingBox();
+  await page.mouse.move(tip.x+tip.width/2,tip.y+tip.height/2);await page.mouse.down();
+  await page.mouse.move(tip.x+tip.width/2+116,tip.y+tip.height/2,{steps:8});await page.mouse.up();
+  const after=await eventually(currentShape,shape=>shape?.points[3]>before.points[3]);
+  assert.equal(after.width,before.width);
+  assert.equal(after.points[0],before.points[0]);
+  assert.ok(after.points[3]-before.points[3]>1,JSON.stringify({tip,before:before.points,after:after.points}));
+  assert.ok(Math.abs((after.points[3]-after.points[6])-(before.points[3]-before.points[6]))<=1);
+
+  await button(page,'Insert').click();
+  await button(page,'Insert shape').click();
+  await button(page,'Rectangle').click();
+  const rectangle=await eventually(currentShape,shape=>shape?.shape==='rectangle');
+  const grip=await button(page,'Drag to resize selection').boundingBox();
+  await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();
+  await page.mouse.move(grip.x+grip.width/2+65,grip.y+grip.height/2,{steps:6});await page.mouse.up();
+  const resized=await eventually(currentShape,shape=>shape?.points.some((value,i)=>i%3===0 && value>rectangle.points[i]+1));
+  assert.deepEqual(resized.points.filter((_,i)=>i%3===1),rectangle.points.filter((_,i)=>i%3===1));
+  assert.equal(resized.width,rectangle.width);
+});
+
+test('Text tags track their locations and color swatches and shape settings persist', async t => {
+  const page=await workspace(t);
+  await create(page,'New note');
+  const body=page.getByLabel('Note body');
+  await body.fill('intro\nKalman gain\nexamples');
+  await body.evaluate(el=>el.setSelectionRange(6,17));
+  await button(page,'Tag selected text').click();
+  const tags=page.getByRole('dialog',{name:'Tags from text'});
+  await tags.getByLabel('Add tag').fill('Filtering');
+  await tags.getByLabel('Add tag').press('Enter');
+  await button(tags,'Close').click();
+  await body.fill('new intro\nKalman gain\nexamples');
+  await button(page,'#Filtering').click();
+  assert.equal(await body.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),'Kalman gain');
+  await button(page,'Back').click();
+  await page.getByRole('searchbox').fill('Filtering');
+  await page.locator('.lc-doc[data-item-kind="note"]').waitFor();
+  await page.getByRole('searchbox').clear();
+  await button(page,'App settings').click();await button(page,'Shape recognition').click();
+  await page.getByLabel('Shape',{exact:true}).selectOption('arrow');
+  await page.getByLabel('Minimum similarity').fill('97');
+  await button(page,'Close settings').click();
+  await create(page,'New Canvas');
+  await button(page,'Insert').click();await button(page,'Insert text').click();
+  await page.getByLabel('Canvas text box').fill('State estimate');
+  await page.locator('#lui-text-color').click();
+  const picker=page.locator('#lui-color-picker');
+  await picker.getByRole('button',{name:/^Saved color 2 /}).click();
+  await picker.getByLabel('Hex color').fill('#447788');
+  await picker.getByLabel('Save color to selected swatch').check();
+  await picker.getByRole('button',{name:'Use color',exact:true}).click();
+  await button(page,'Done editing text').click();
+  const frame=await page.locator('.lui-selection-frame').boundingBox();
+  await page.mouse.click(frame.x+frame.width/2,frame.y+frame.height/2,{button:'right'});
+  await button(page,'Tag text').click();
+  await tags.getByLabel('Add tag').fill('Estimation');await tags.getByLabel('Add tag').press('Enter');
+  await button(tags,'Close').click();
+  await page.locator('.lui-text-tag').getByText('#Estimation').waitFor();
+  await button(page,'Back').click();await page.reload();
+  await button(page,'App settings').click();await button(page,'Shape recognition').click();
+  await page.getByLabel('Shape',{exact:true}).selectOption('arrow');
+  assert.equal(await page.getByLabel('Minimum similarity').inputValue(),'97');
+  await button(page,'Close settings').click();
+  await page.locator('.lc-doc[data-item-kind="canvas"] .lc-doc-open').click();
+  await page.locator('.lui-text-tag').getByText('#Estimation').waitFor();
+  assert.equal(await page.locator('[data-ink-slot="1"]').getAttribute('aria-label'),'Color 2 · #447788');
 });

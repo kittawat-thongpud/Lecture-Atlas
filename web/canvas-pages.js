@@ -8,23 +8,49 @@ class CanvasPages {
     this.current = this.pages.find(page => page.id && page.id === this.document.activePageId) || this.first;
   }
   get first() { return this.document.firstPage || this.document; }
-  get pages() { return [this.first, ...(this.document.extraPages || [])]; }
+  get pages() {
+    const stored = [this.first, ...(this.document.extraPages || [])];
+    if (!Array.isArray(this.document.pageOrder)) return stored;
+    const byId = new Map(stored.map(page => [page.id ?? null, page]));
+    const ordered = new Set();
+    for (const id of this.document.pageOrder) if (byId.has(id)) ordered.add(byId.get(id));
+    return [...new Set([...ordered, ...stored])];
+  }
+  setOrder(pages) {
+    const order = pages.map(page => page.id ?? null);
+    const stored = [this.first, ...(this.document.extraPages || [])];
+    if (pages.every((page, index) => page === stored[index])) delete this.document.pageOrder;
+    else this.document.pageOrder = order;
+  }
+  move(page, index) {
+    const pages = this.pages, from = pages.indexOf(page);
+    if (from < 0 || index < 0 || index >= pages.length || index === from) return false;
+    pages.splice(from, 1);
+    pages.splice(index, 0, page);
+    this.setOrder(pages);
+    return true;
+  }
   get continuous() { return this.document.pageView === 'continuous'; }
   key(page = this.current) { return page === this.document ? this.documentId : this.documentId + '/pages/' + page.id; }
   select(page) {
     this.current = page;
     this.document.activePageId = page === this.document ? null : page.id;
   }
-  insertAfterCurrent() {
-    const { paper, paperColor, background, page } = this.current;
-    const next = { id: crypto.randomUUID(), paper, paperColor, background, page };
-    const index = this.pages.indexOf(this.current);
-    this.document.extraPages ||= [];
-    this.document.extraPages.splice(index, 0, next);
+  blankPage(size = this.current.page) {
+    return { id: crypto.randomUUID(), paper: 'blank', page:size && structuredClone(size) };
+  }
+  insertAfterCurrent(next = this.blankPage()) {
+    const pages = this.pages;
+    pages.splice(pages.indexOf(this.current) + 1, 0, next);
+    this.document.extraPages = [...(this.document.extraPages || []), next];
+    this.setOrder(pages);
     this.select(next);
+    return next;
   }
   appendPages(pages) {
-    this.document.extraPages = (this.document.extraPages || []).concat(pages);
+    const order = [...this.pages, ...pages];
+    this.document.extraPages = [...(this.document.extraPages || []), ...pages];
+    this.setOrder(order);
     this.select(pages[0]);
   }
   remove(page) {
@@ -32,14 +58,15 @@ class CanvasPages {
     const index = pages.indexOf(page);
     if (index < 0) return;
     pages.splice(index, 1);
-    if (!pages.length) pages.push({ id: crypto.randomUUID(), paper: 'blank', page: page.page });
-    if (index === 0) {
+    if (!pages.length) pages.push(this.blankPage(page.page));
+    if (page === this.first || !pages.includes(this.first)) {
       this.document.firstPage = pages[0];
       if (page === this.document) {
-        for (const field of ['paper', 'paperColor', 'page', 'background', 'thumbnail', 'thumbnailRevision', 'previewVersion', 'previewSize']) delete this.document[field];
+        for (const field of ['paper', 'paperColor', 'page', 'pageName', 'textTags', 'background', 'thumbnail', 'thumbnailRevision', 'previewVersion', 'previewSize']) delete this.document[field];
       }
     }
-    this.document.extraPages = pages.slice(1);
+    this.document.extraPages = pages.filter(item => item !== this.first);
+    this.setOrder(pages);
     if (this.current === page) this.select(pages[Math.min(index, pages.length - 1)]);
   }
 }

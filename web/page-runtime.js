@@ -97,7 +97,7 @@
       this.feedback.style.left = (x - left - this.element.clientLeft) + 'px';
       this.feedback.style.top = (y - top - this.element.clientTop) + 'px';
     }
-    show(bounds, { padding = 6, rotatable = true, topInset = 0, footers = [] } = {}) {
+    show(bounds, { padding = 6, rotatable = true, topInset = 0, footers = [], extraHandles = [] } = {}) {
       const surface = this.surface, view = surface.getBoundingClientRect();
       const frame = this.element;
       frame.hidden = false;
@@ -138,6 +138,7 @@
       };
       if (rotatable) place(this.rotate, rotate);
       place(this.resize, resize);
+      for (const {element,x,y} of extraHandles) place(element,pin(x-view.left-surface.clientLeft,y-view.top-surface.clientTop));
       this.anchors = { rotate, resize, left, top, topInset, radius };
       this.positionFeedback();
       frame.toggleAttribute('data-rotate-stem', rotatable && Math.abs(rotate.x - rotationX) < .5 && Math.abs(rotate.y - rotationY) < .5);

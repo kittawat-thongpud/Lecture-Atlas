@@ -34,7 +34,7 @@
 
   function card(doc) {
     const { id, kind, title, tags, createdAt, updatedAt, previewRevision, pages } = doc;
-    return { id, kind, title, tags, createdAt, updatedAt, previewRevision, pages };
+    return { id, kind, title, tags:[...new Set([...tags,...(doc.textTags || []).flatMap(mark=>mark.tags)])], createdAt, updatedAt, previewRevision, pages };
   }
 
   function db() {
@@ -226,7 +226,7 @@
   }
 
   function snapshot(doc) {
-    return { title: doc.title, tags: [...doc.tags], ...(doc.kind === 'pdf' ? { page: doc.page, ink:doc.ink || {} } : { body: doc.body }) };
+    return { title: doc.title, tags: [...doc.tags], ...(doc.kind === 'pdf' ? { page: doc.page, ink:doc.ink || {} } : { body: doc.body, textTags:doc.textTags || [] }) };
   }
   function update(doc, patch) {
     Object.assign(doc, patch);
@@ -249,13 +249,14 @@
     else for (const id of pending.keys()) flush(id);
   });
 
-  function tagEditor(initialTags, onChange) {
+  function tagEditor(initialTags, onChange, suggested = '') {
     const tags = [...(initialTags || [])];
     const wrap = element('div', { class: 'lm-tags', role: 'group', 'aria-label': 'Tags' });
     const chips = element('div', { class: 'lm-tag-chips' });
     const list = element('datalist', { id: 'tags-' + crypto.randomUUID() });
     const input = element('input', { type: 'text', 'aria-label': 'Add tag', placeholder: 'Add tag…',
       maxlength: '80', list: list.id, autocomplete: 'off', enterkeyhint: 'done' });
+    input.value=tagName(suggested).slice(0,input.maxLength);
     const add = button('Add', 'lui-quiet lm-add-tag', () => accept());
     function accept() {
       const name = tagName(input.value);
@@ -469,6 +470,21 @@
     }
   }
 
+  function moveTextTags(previous,next,tags) {
+    if (previous===next || !tags.length) return tags;
+    let start=0;
+    while(start<previous.length && previous[start]===next[start]) start++;
+    let oldEnd=previous.length,newEnd=next.length;
+    while(oldEnd>start && newEnd>start && previous[oldEnd-1]===next[newEnd-1]) {oldEnd--;newEnd--;}
+    const delta=newEnd-oldEnd;
+    return tags.flatMap(mark=>{
+      if (mark.end<=start) return [mark];
+      if (mark.start>=oldEnd) return [{...mark,start:mark.start+delta,end:mark.end+delta}];
+      const left=Math.min(mark.start,start),right=mark.end>=oldEnd ? mark.end+delta : newEnd;
+      return right>left && next.slice(left,right).trim() ? [{...mark,start:left,end:right}] : [];
+    });
+  }
+
   function setupText(doc) {
     const html = doc.kind === 'html';
     const area = element('textarea', { class: 'lm-body' + (html ? ' lm-code' : ''),
@@ -477,6 +493,7 @@
     area.value = doc.body || '';
     const panel = element('div', { class: 'lm-writing' });
     const preview = html ? window.lectureHTML.frame(area.value, true) : null;
+    let refreshNoteTools;
     function reloadPreview() {
       clearTimeout(htmlTimer);
       preview.srcdoc = window.lectureHTML.editorSource(area.value);
@@ -506,14 +523,45 @@
       previewPanel.append(previewHeader, stage);
       panel.append(sourcePanel, previewPanel);
     } else {
+      const locationTools=element('div',{class:'atlas-note-tools'});
       const links = element('div', {class:'atlas-note-links'});
-      const refresh = () => window.lectureLinks.renderNote(links,area.value);
-      area.addEventListener('input',refresh);
-      refresh();
-      panel.append(links,area);
+      const marks = element('div',{class:'atlas-note-marks','aria-label':'Text tags'});
+      const addTag=button('Tag selected text','lui-quiet',()=>{
+        const start=area.selectionStart,end=area.selectionEnd;
+        if (start===end) return;
+        const existing=(doc.textTags || []).find(mark=>mark.start===start && mark.end===end);
+        window.lectureLinks.tagLocation(area.value.slice(start,end),existing?.tags,tags=>{
+          const remaining=(doc.textTags || []).filter(mark=>mark.start!==start || mark.end!==end);
+          update(doc,{textTags:tags.length ? [...remaining,{start,end,tags}] : remaining});
+          refreshNoteTools();
+        });
+      });
+      const updateTagAction=()=>{addTag.disabled=area.selectionStart===area.selectionEnd;};
+      for (const event of ['select','selectionchange','keyup','pointerup']) area.addEventListener(event,updateTagAction);
+      refreshNoteTools = () => {
+        window.lectureLinks.renderNote(links,area.value);
+        marks.replaceChildren(...(doc.textTags || []).flatMap(mark=>mark.tags.map(tag=>{
+          const locate=button('#'+tag,'lm-tag',()=>{
+            area.focus();
+            area.setSelectionRange(mark.start,mark.end);
+            // A native textarea can keep an unfocused selection outside its viewport.
+            const before=doc.body.slice(0,mark.start), lines=before.split('\n').length-1;
+            const lineHeight=parseFloat(getComputedStyle(area).lineHeight) || area.clientHeight/12;
+            area.scrollTop=lines*lineHeight;
+            updateTagAction();
+          });
+          locate.title=doc.body.slice(mark.start,mark.end);
+          return locate;
+        })));
+        updateTagAction();
+      };
+      refreshNoteTools();
+      locationTools.append(addTag,links,marks);
+      panel.append(locationTools,area);
     }
     area.addEventListener('input', () => {
-      update(doc, { body: area.value });
+      update(doc, html ? {body:area.value} : {body:area.value,textTags:moveTextTags(doc.body || '',area.value,doc.textTags || [])});
+      refreshNoteTools?.();
       if (preview) {
         clearTimeout(htmlTimer);
         htmlTimer = setTimeout(reloadPreview, htmlPreviewDelayMs);

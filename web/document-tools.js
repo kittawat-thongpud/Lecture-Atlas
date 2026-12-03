@@ -245,6 +245,15 @@
     box.onclose = () => {generation++;clearTimeout(timer);};
     input.focus(); await run();
   }
-  window.lectureLinks = {modal,action,el,panel,renderNote,go,back,locationHere,clear:() => {stack.length=0;}};
+  function tagLocation(text,tags,onChange) {
+    const box=modal('Tags from text');
+    const excerpt=el('p',text.trim().replace(/\s+/g,' ').slice(0,120));
+    excerpt.className='atlas-tag-excerpt';
+    const editor=window.lectureMiniApps.tagEditor(tags,onChange,tags?.length ? '' : text);
+    box.append(excerpt,editor);
+    const input=editor.querySelector('input');
+    input.focus();input.select();
+  }
+  window.lectureLinks = {modal,action,el,panel,renderNote,tagLocation,go,back,locationHere,clear:() => {stack.length=0;}};
   document.getElementById('atlas-search').onclick = search;
 })();

@@ -314,6 +314,7 @@
   const dock = find('.lui-tool-dock');
   const toolProperties = find('.lui-tool-properties');
   const pageRows = find('.lui-page-rows');
+  let pageDrag;
   const live = find('.lui-sr');
   const surface = find('.lui-surface');
   const pageStack = new CanvasPageStack(find('.lui-paper-stack'), paintStackSheet);
@@ -323,6 +324,9 @@
   let pendingPageRemoval;
   const drawingPage = surface.closest('.lui-board-page');
   const world = find('.lui-board-world');
+  const textTagsLayer=find('.lui-text-tags');
+  const emptyTaggedEntries=[];
+  let lastTaggedEntries,lastTagSize;
   const pageBackground = find('.lui-page-background');
   const inkCursor = find('.lui-ink-cursor');
   const holdIndicator = find('.lui-recognition-hold');
@@ -574,6 +578,42 @@
     heptagon: 'Heptagon', octagon: 'Octagon', star: 'Star'
   };
   const polygonNames = ['pentagon', 'hexagon', 'heptagon', 'octagon'];
+  const smoothShapes = new Set(['line','arrow','doubleArrow','circle','oval','semicircle']);
+  const similarityKey = 'lecture.shape-similarity.v1';
+  let similaritySettings = {};
+  try { similaritySettings = JSON.parse(localStorage.getItem(similarityKey)) || {}; } catch {}
+  const similarityDefault = kind => smoothShapes.has(kind) ? 90 : 88;
+  const similarity = kind => {
+    const value=similaritySettings[kind];
+    return Number.isInteger(value) && value>=65 && value<=100 ? value : similarityDefault(kind);
+  };
+  const similarityTolerance = kind => (100-similarity(kind))/(100-similarityDefault(kind));
+  const similarityShape = find('#recognition-kind'), similaritySlider=find('#recognition-similarity');
+  const similarityValue=similaritySlider.nextElementSibling;
+  for (const [kind,label] of Object.entries(shapeNames)) similarityShape.add(new Option(label,kind));
+  function renderSimilarity() {
+    similaritySlider.value=similarity(similarityShape.value);
+    similarityValue.textContent=similaritySlider.value+'%';
+  }
+  function saveSimilarity() {
+    try {localStorage.setItem(similarityKey,JSON.stringify(similaritySettings));} catch {}
+  }
+  similarityShape.onchange=renderSimilarity;
+  similaritySlider.oninput=()=>{
+    similaritySettings[similarityShape.value]=similaritySlider.valueAsNumber;
+    similarityValue.textContent=similaritySlider.value+'%';
+  };
+  similaritySlider.onchange=saveSimilarity;
+  find('#recognition-default').onclick=()=>{
+    delete similaritySettings[similarityShape.value];saveSimilarity();renderSimilarity();
+  };
+  renderSimilarity();
+  find('#lui-shape-system-settings').onclick=()=>{
+    const dialog=find('#app-settings');
+    dialog.querySelector('[data-settings-section="recognition"]').click();
+    window.lecturePanels.showDialog(dialog);
+    similarityShape.focus();
+  };
   const { fixedPaper, paperResolution, paintPaperColor, sheetSize } = window.lecturePaper;
   const painter = createInkPainter(() => document.createElement('canvas'), paletteColor);
   const {setInkStyle, projectInkPoint, drawProjectedSegment, pointBounds, inkNibPadding, paintSegments,
@@ -645,10 +685,10 @@
     });
   }
 
-  function hasStraightSides(samples, corners, tolerance) {
+  function hasStraightSides(samples, corners, tolerance, kind) {
     const close = samples.filter((point) => corners.some((corner, i) =>
       distanceToSegment(point, corner, corners[(i + 1) % corners.length]) <= tolerance));
-    return close.length >= samples.length * .88;
+    return close.length >= samples.length * similarity(kind) / 100;
   }
 
   function arrowOutline(start, end, back, forward) {
@@ -711,11 +751,13 @@
     const front = arrowHead(end, -dx, -dy, length, rest);
     if (!back && !front) return null;
     const guides = [[back?.tip || start, front?.tip || end], ...(back?.guides || []), ...(front?.guides || [])];
+    const kind=back && front ? 'doubleArrow' : 'arrow';
     const margin = clamp(length * .036, 3.3, 8);
     const fits = paths.every((path) => {
       const errors = sampleByLength(path, 40).map((point) =>
         Math.min(...guides.map(([a, b]) => distanceToSegment(point, a, b))));
-      return errors.every((error) => error <= margin * 2) && errors.filter((error) => error <= margin).length >= 36;
+      return errors.every(error => error <= margin * (1 + similarityTolerance(kind)))
+        && errors.filter(error => error <= margin).length >= Math.ceil(errors.length * similarity(kind) / 100);
     });
     if (!fits) return null;
     if (front) return { kind: back ? 'doubleArrow' : 'arrow', points: arrowOutline(back?.tip || start, front.tip, back?.ends, front.ends) };
@@ -782,7 +824,7 @@
     const across = corners.map(({ x, y }) => ((x - start.x) * (end.y - start.y) - (y - start.y) * (end.x - start.x)) / diameter.length);
     const thickness = Math.max(...across) - Math.min(...across);
     const sideTolerance = count <= 4 ? Math.max(1.6, Math.min(span * .052, thickness * .115)) : Math.max(1.6, span * .018);
-    if (!hasStraightSides(samples, corners, sideTolerance)) return null;
+    const accept = shape => hasStraightSides(samples,corners,sideTolerance,shape.kind) ? shape : null;
     const sides = corners.map((point, i) => {
       const next = corners[(i + 1) % count];
       const length = distance(point, next);
@@ -795,31 +837,31 @@
     if (turns.some((turn) => Math.abs(turn) < .27 || Math.abs(turn) > 2.98)) return null;
     if (count === 4 && turns.every((turn) => turn * turns[0] > 0)) {
       const triangle = triangleFromShortSide(corners, sides);
-      if (triangle) return triangle;
+      if (triangle) return accept(triangle);
     }
     if (sides.some(({ length }) => length < span * .09)) return null;
     const outline = [...corners, corners[0]];
     if (count === 10) {
       const alternating = turns.every((turn, i) => turn * turns[(i + 1) % count] < 0);
-      return alternating ? { kind: 'star', points: outline } : null;
+      return alternating ? accept({ kind: 'star', points: outline }) : null;
     }
     if (!turns.every((turn) => turn * turns[0] > 0)) return null;
-    if (count === 3) return { kind: 'triangle', points: outline };
-    if (count > 4) return { kind: polygonNames[count - 5], points: outline };
+    if (count === 3) return accept({ kind: 'triangle', points: outline });
+    if (count > 4) return accept({ kind: polygonNames[count - 5], points: outline });
     const lengths = sides.map(({ length }) => length);
     const sideRatio = Math.min(...lengths) / Math.max(...lengths);
     const parallel = (a, b) => Math.abs(a.x * b.y - a.y * b.x) < .23;
     const parallelPairs = Number(parallel(sides[0], sides[2])) + Number(parallel(sides[1], sides[3]));
     const rightAngles = turns.every((turn) => Math.abs(Math.cos(turn)) < .25);
     const pointUp = sides.every(({ x, y }) => Math.min(Math.abs(x), Math.abs(y)) > .42);
-    if (sideRatio >= .79 && (pointUp || (!rightAngles && parallelPairs === 2))) return { kind: 'diamond', points: outline };
+    if (sideRatio >= .79 && (pointUp || (!rightAngles && parallelPairs === 2))) return accept({ kind: 'diamond', points: outline });
     if (rightAngles) {
       const square = sideRatio >= .85;
       const fitted = fitRectangle(corners, square);
-      return { kind: square ? 'square' : 'rectangle', points: [...fitted, fitted[0]] };
+      return accept({ kind: square ? 'square' : 'rectangle', points: [...fitted, fitted[0]] });
     }
     const kind = ['quadrilateral', 'trapezoid', 'parallelogram'][parallelPairs];
-    return { kind, points: outline };
+    return accept({ kind, points: outline });
   }
 
   function semicircleOutline(center, radius, start, sweep = Math.PI) {
@@ -843,7 +885,7 @@
         if (curve.length < samples.length * .47 || curve.length > samples.length * .69) continue;
         const cross = (point) => (end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x);
         const direction = Math.sign(cross(curve[Math.floor(curve.length / 2)]));
-        if (!direction || curve.some((point) => cross(point) * direction < 0 || Math.abs(distance(center, point) / radius - 1) > .17)) continue;
+        if (!direction || curve.some((point) => cross(point) * direction < 0 || Math.abs(distance(center, point) / radius - 1) > .17 * similarityTolerance('semicircle'))) continue;
         best = { center, radius, start, direction };
       }
     }
@@ -876,8 +918,10 @@
     if (distance(unit[0], unit.at(-1)) > .23) return null;
 
     const errors = unit.map(({ x, y }) => Math.abs(1 - Math.hypot(x, y))).sort((a, b) => a - b);
-    if (errors.at(-1) > .22 || errors[Math.floor(.9 * (errors.length - 1))] > .135
-      || errors.reduce((sum, error) => sum + error, 0) / errors.length > .072) return null;
+    const isCircle = minor / major >= .90;
+    const fit = similarityTolerance(isCircle ? 'circle' : 'oval');
+    if (errors.at(-1) > .22*fit || errors[Math.floor(.9 * (errors.length - 1))] > .135*fit
+      || errors.reduce((sum, error) => sum + error, 0) / errors.length > .072*fit) return null;
 
     // A single trip around the center separates closed loops from retracing and coils.
     let sweep = 0, travel = 0;
@@ -899,7 +943,6 @@
     }
     if (flat > count * .25) return null;
 
-    const isCircle = minor / major >= .90;
     const radius = (radiusX + radiusY) / 2;
     const outline = Array.from({ length: 65 }, (_, i) => {
       const angle = i / 64 * Math.PI * 2;
@@ -940,7 +983,7 @@
       corners.splice(weakest.i, 1);
     }
     const count = corners.length;
-    if (count > 8 || !hasStraightSides(samples, corners, Math.max(2, span * .058))) return null;
+    if (count > 8 || !hasStraightSides(samples, corners, Math.max(2, span * .058),polygonNames[count-5])) return null;
     const loop = samples.slice(0, -1);
     const supported = corners.every((corner, i) => {
       if (distance(corner, corners[(i + 1) % count]) < span * .12) return false;
@@ -967,7 +1010,7 @@
     const chord = distance(first, last);
     const arrow = recognizeArrow([arrowSamples(stroke)]);
     if (arrow) return arrow;
-    if (chord > span * .72 && points.every((point) => distanceToSegment(point, first, last) < Math.max(5, span * .09))) {
+    if (chord > span * .72 && points.every((point) => distanceToSegment(point, first, last) <= Math.max(5, span * .09) * similarityTolerance('line'))) {
       return { kind: 'line', points: [first, last] };
     }
     if (chord > Math.max(11, span * .20) || Math.min(box.width, box.height) < 13) return null;
@@ -1255,6 +1298,13 @@
       && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
   }
 
+  function shapeEndpoints(stroke) {
+    if (stroke.shape === 'doubleArrow' && stroke.points.length === 8) return [1,4];
+    if (stroke.shape === 'arrow' && stroke.points.length === 5) return [0,1];
+    if (stroke.shape === 'line' && stroke.points.length === 2) return [0,1];
+    return null;
+  }
+
   function renderSelectionFrame() {
     const replacements = canvasPropertyEdit?.replacements;
     const strokes = selectionTransform?.preview || (replacements
@@ -1269,10 +1319,17 @@
     const scaleX = view.width / canvasSize.width;
     const scaleY = view.height / canvasSize.height;
     const padding = strokes.reduce((largest, stroke) => Math.max(largest, stroke.width * canvasPage.zoom / 2 + 3), 6);
+    const ends=strokes.length===1 && shapeEndpoints(strokes[0]);
+    const handles=[...selectionFrame.querySelectorAll('[data-shape-end]')];
+    const extraHandles=ends ? ends.map((index,i)=>{
+      const point=strokes[0].points[index];
+      return {element:handles[i],x:view.left+point.x*view.width,y:view.top+point.y*view.height};
+    }) : [];
+    for(const handle of handles) handle.hidden=!ends;
     canvasPage.selection.show({
       left: view.left + bounds.left * scaleX, top: view.top + bounds.top * scaleY,
       width: bounds.width * scaleX, height: bounds.height * scaleY
-    }, { padding, topInset: boardChrome.offsetHeight, footers: [zoomControls, pagePicker.parentElement] });
+    }, { padding, topInset: boardChrome.offsetHeight, footers: [zoomControls, pagePicker.parentElement], extraHandles });
     renderSelectionTools();
   }
 
@@ -1413,11 +1470,26 @@
       if (deck.continuous) pageStack.refreshViewport();
     });
   }
+  function renderTextTags(entries) {
+    if(lastTaggedEntries===entries && lastTagSize?.width===canvasSize.width && lastTagSize?.height===canvasSize.height) return;
+    lastTaggedEntries=entries;lastTagSize=canvasSize;
+    textTagsLayer.replaceChildren(...entries.filter(item=>item.object==='text' && item.textTags?.length).map(item=>{
+      const label=document.createElement('span');
+      const bounds=pointBounds(strokeOutline(item));
+      label.textContent=item.textTags.map(tag=>'#'+tag).join('  ');
+      label.className='lui-text-tag';
+      label.style.left=Math.max(0,bounds.left)+'px';
+      label.style.setProperty('--tag-anchor-y', `${bounds.top}px`);
+      return label;
+    }));
+  }
+
   function redrawInk(region = measureInkViewport(), navigating = false) {
     retainedInk = null;
     const width = world.clientWidth, height = world.clientHeight;
     if (!width || !height) return;
     canvasSize = { width, height };
+    renderTextTags(boardInk.get(inkKey()) || emptyTaggedEntries);
     if (!region) { stopViewportJob(); rasterKey = null; return; }
     const edit = selectionTransform?.key === inkKey() ? selectionTransform : null;
     const eraser = activeStroke?.eraser;
@@ -1531,7 +1603,7 @@
       scale: 1, angle: 0, shift: { x: 0, y: 0 }, frame: null, preview: null, replacements: null,
       moveMasks: action === 'move' ? subsequentErasures(history(), selectedStrokes) : null
     };
-    if (mode === 'handle' && action !== 'move') {
+    if (mode === 'handle' && ['resize','rotate'].includes(action)) {
       canvasPage.selection.beginTransform(action, handleValue(selectionTransform));
     }
     return selectionTransform;
@@ -1539,7 +1611,7 @@
 
   function handleValue(edit) {
     if (edit.action === 'rotate') return rotationDegrees(edit.initialAngle + edit.angle);
-    return { scaleX: edit.scale, scaleY: edit.scale };
+    return { scaleX: edit.resizeAxes?.x ?? edit.scale, scaleY: edit.resizeAxes?.y ?? edit.scale };
   }
 
   function subsequentErasures(entries, selection = entries, size = canvasSize) {
@@ -1590,11 +1662,20 @@
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
     const transform = (point) => {
+      if(edit.resizeAxes) return {x:edit.bounds.left+(point.x-edit.bounds.left)*edit.resizeAxes.x,y:edit.bounds.top+(point.y-edit.bounds.top)*edit.resizeAxes.y};
       const moved = transformPoint(point, edit.center, cosine, sine, edit.scale);
       return { x: moved.x + edit.shift.x, y: moved.y + edit.shift.y };
     };
     edit.preview = edit.strokes.map((stroke) => {
       const points = stroke.points.map(pixels);
+      if (edit.endpoint) {
+        const {indices,side,unit,amount} = edit.endpoint;
+        return {...stroke,points:stroke.points.map((point,i)=>{
+          if (side===0 ? i>=indices[1] : i<indices[1]) return point;
+          const moved={x:points[i].x+unit.x*amount,y:points[i].y+unit.y*amount};
+          return {...point,...normalized(moved)};
+        })};
+      }
       const masks = [...(stroke.erasures || []), ...(edit.moveMasks?.get(stroke) || [])];
       const erasures = masks.map((mask) => ({
         width: mask.width * edit.scale,
@@ -1632,7 +1713,7 @@
       if (selectionTransform !== edit) return;
       updateSelectionTransform(edit);
       redrawInk();
-      if (edit.mode === 'handle' && edit.action !== 'move') canvasPage.selection.updateTransform(handleValue(edit));
+      if (edit.mode === 'handle' && ['resize','rotate'].includes(edit.action)) canvasPage.selection.updateTransform(handleValue(edit));
     });
   }
 
@@ -1644,7 +1725,7 @@
     if (edit.frame !== null) cancelAnimationFrame(edit.frame);
     clearTimeout(edit.holdTimer);
     if (edit.captureTarget?.hasPointerCapture(edit.pointerId)) edit.captureTarget.releasePointerCapture(edit.pointerId);
-    if (commit && (edit.shift.x || edit.shift.y || Math.abs(edit.scale - 1) > .001 || Math.abs(edit.angle) > .1)) {
+    if (commit && (edit.shift.x || edit.shift.y || edit.endpoint?.amount || edit.resizeAxes && Object.values(edit.resizeAxes).some(scale=>Math.abs(scale-1)>.001) || Math.abs(edit.scale - 1) > .001 || Math.abs(edit.angle) > .1)) {
       updateSelectionTransform(edit);
       const before = boardInk.get(edit.key) || [];
       commitBoardEdit(edit.key, transformedHistory(edit, before), edit.preview, true);
@@ -1689,7 +1770,13 @@
       return;
     }
     const point = pixels(readInkPoint(event, view));
-    if (edit.action === 'resize') edit.scale = clamp(distance(point, edit.center) / edit.startDistance, .2, 4);
+    if(edit.endpoint) {
+      const {unit,start,length,minLength} = edit.endpoint;
+      edit.endpoint.amount = Math.max(minLength-length,(point.x-start.x)*unit.x+(point.y-start.y)*unit.y);
+    } else if (edit.resizeAxes) {
+      edit.resizeAxes.x = clamp(1+(point.x-edit.resizeStart.x)/Math.max(1,edit.bounds.width),.2,4);
+      edit.resizeAxes.y = clamp(1+(point.y-edit.resizeStart.y)/Math.max(1,edit.bounds.height),.2,4);
+    } else if (edit.action === 'resize') edit.scale = clamp(distance(point, edit.center) / edit.startDistance, .2, 4);
     else {
       const angle = Math.atan2(point.y - edit.center.y, point.x - edit.center.x);
       edit.angle = rotationDegrees((angle - edit.startAngle) * 180 / Math.PI);
@@ -1760,17 +1847,27 @@
     find('[data-action="context-equation"]').disabled = !equationSources().length;
     find('.lui-equation-action-label').textContent = item?.object === 'equation' ? 'Edit equation' : 'Convert to Equation';
     find('[data-action="context-edit-image"]').hidden = item?.object !== 'image';
+    find('[data-action="context-text-tags"]').hidden = item?.object !== 'text';
     find('[data-action="context-create-image"]').hidden = !count;
     setPanel('context');
     showContextPage('actions');
     contextMenu.querySelector('button:not(:disabled)').focus({ preventScroll: true });
   }
 
-  function pasteSelection() {
+  function copySelection() {
+    if (!selectedStrokes.length) return false;
+    const masks = subsequentErasures(history(), selectedStrokes);
+    boardClipboard = structuredClone(selectedStrokes.map(item => masks.has(item)
+      ? { ...item, erasures: [...(item.erasures || []), ...masks.get(item)] } : item));
+    setPanel(null);
+    boardStatus(`${boardClipboard.length} copied`);
+  }
+
+  function pasteSelection(anchor = contextAnchor) {
     if (!boardClipboard.length) return;
     const bounds = pointBounds(boardClipboard.flatMap((stroke) => strokeOutline(stroke).map(normalized)));
-    const x = clamp(contextAnchor.x, .01, Math.max(.01, .99 - bounds.width));
-    const y = clamp(contextAnchor.y, .01, Math.max(.01, .99 - bounds.height));
+    const x = clamp(anchor.x, .01, Math.max(.01, .99 - bounds.width));
+    const y = clamp(anchor.y, .01, Math.max(.01, .99 - bounds.height));
     const offsetPoint = (point) => ({ ...point, x: point.x + x - bounds.left, y: point.y + y - bounds.top });
     const pasted = boardClipboard.map((stroke) => ({
       ...stroke,
@@ -2694,7 +2791,7 @@
     const below = box.bottom + 7;
     let y = clamp(above >= top || below > bottom ? above : below, top, bottom);
     if (anchor === selectionFrame) {
-      const grips = [...anchor.querySelectorAll('[data-selection-handle]')].map(handle => handle.getBoundingClientRect())
+      const grips = [...anchor.querySelectorAll('[data-selection-handle], [data-shape-end]')].map(handle => handle.getBoundingClientRect())
         .filter(rect => x < rect.right && x + width > rect.left);
       const positions = [y, ...grips.flatMap(rect => [rect.top - height - 2, rect.bottom + 2])];
       const free = positions.filter(pos => pos >= top && pos <= bottom && grips.every(rect => pos + height <= rect.top || pos >= rect.bottom));
@@ -4266,19 +4363,44 @@
     openLassoMenu(event);
   });
 
-  for (const handle of selectionFrame.querySelectorAll('[data-selection-handle]')) {
+  for (const [side,label] of ['Start','End'].entries()) {
+    const handle=document.createElement('button');
+    handle.type='button';
+    handle.className='lui-selection-handle lui-shape-end';
+    handle.dataset.shapeEnd=side;
+    handle.setAttribute('aria-label',`Drag ${label.toLowerCase()} to change length`);
+    handle.hidden=true;
+    selectionFrame.append(handle);
+  }
+  for (const handle of selectionFrame.querySelectorAll('[data-selection-handle], [data-shape-end]')) {
     handle.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || !event.isPrimary || !selectedStrokes.length || activeStroke || canvasPage.drag
         || canvasPage.navigating) return;
       event.preventDefault();
       setPanel(null);
-      const edit = beginSelectionTransform('handle', handle.dataset.selectionHandle);
+      const edit = beginSelectionTransform('handle', handle.dataset.selectionHandle || 'length');
       if (!edit) return;
       const point = pixels(readInkPoint(event, world.getBoundingClientRect()));
       edit.pointerId = event.pointerId;
       edit.captureTarget = handle;
       edit.startDistance = Math.max(1, distance(point, edit.center));
       edit.startAngle = Math.atan2(point.y - edit.center.y, point.x - edit.center.x);
+      const stroke=edit.strokes.length===1 && edit.strokes[0];
+      if(handle.dataset.shapeEnd!==undefined) {
+        const indices=shapeEndpoints(stroke), side=Number(handle.dataset.shapeEnd);
+        const [from,to]=[pixels(stroke.points[indices[1-side]]),pixels(stroke.points[indices[side]])];
+        const length=distance(from,to);
+        if (!length) { finishSelectionTransform(false); return; }
+        const unit={x:(to.x-from.x)/length,y:(to.y-from.y)/length};
+        const headDepth=stroke.points.reduce((deep,p,i)=>{
+          const tip=i>=indices[1] ? pixels(stroke.points[indices[1]]) : pixels(stroke.points[indices[0]]);
+          return Math.max(deep,distance(tip,pixels(p)));
+        },0);
+        edit.endpoint={indices,side,start:point,length,unit,amount:0,minLength:Math.min(length,Math.max(stroke.width,2*headDepth))};
+      } else if(edit.action==='resize' && stroke?.shape && !shapeEndpoints(stroke)) {
+        edit.resizeAxes={x:1,y:1};
+        edit.resizeStart=point;
+      }
       handle.setPointerCapture(event.pointerId);
       renderSelectionTools();
       hideInkCursor();
@@ -4681,7 +4803,10 @@
         if (src && row.isConnected) { img.src = src; thumbnail.append(img); }
       });
       const label = 'Page ' + (index + 1);
-      row.append(thumbnail, label);
+      if (page.pageName) row.setAttribute('aria-label', label + ' · ' + page.pageName);
+      const caption = document.createElement('span');
+      caption.textContent = page.pageName || label;
+      row.append(thumbnail, caption);
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'lui-page-remove';
@@ -4691,7 +4816,14 @@
       remove.innerHTML = '<span class="lui-action-art" data-art="trash" aria-hidden="true"></span>';
       const entry = document.createElement('div');
       entry.className = 'lui-page-entry';
-      entry.append(row, remove);
+      entry.dataset.pageEntry = index;
+      const grip = document.createElement('button');
+      grip.type = 'button';
+      grip.className = 'lui-page-grip';
+      grip.setAttribute('aria-label', 'Reorder ' + label.toLowerCase());
+      grip.title = 'Drag to reorder or press Up / Down';
+      grip.textContent = '⠿';
+      entry.append(grip, row, remove);
       return entry;
     }));
     setPanel('pages');
@@ -4699,6 +4831,108 @@
     selected.focus({ preventScroll: true });
     selected.scrollIntoView({ block: 'nearest' });
   }
+
+  function savePageOrder() {
+    const id=deck.documentId;
+    renderBoard();
+    saveNotebooks().then(result => {
+      if (result.persisted) window.lectureWorkspace.documents.saved({kind:'canvas',id});
+      else boardStatus('Couldn’t save the pages. Check device storage.');
+    });
+  }
+  function moveCanvasPage(page,index) {
+    persistVisibleCanvas();
+    if (deck.move(page,index)) savePageOrder();
+  }
+  async function duplicatePage(page) {
+    persistVisibleCanvas();
+    const source = deck.key(page);
+    deck.select(page);
+    const {paper,paperColor,page:paperSize,background,pageName} = page;
+    const duplicate = deck.insertAfterCurrent(structuredClone({id:crypto.randomUUID(),paper,paperColor,page:paperSize,background,pageName}));
+    const key = deck.key(duplicate);
+    boardInk.set(key,structuredClone(boardInk.get(source) || []));
+    dirtyCanvases.add(key);
+    renderBoard();
+    await persistVisibleCanvas();
+  }
+  function pageActions(page) {
+    const index=deck.pages.indexOf(page);
+    if (index < 0) return;
+    setPanel(null);
+    const {modal,action,el}=window.lectureLinks;
+    const panel=modal('Page '+(index+1));
+    const name=el('input');
+    name.setAttribute('aria-label','Page name');
+    name.placeholder='Page name';
+    name.value=page.pageName || '';
+    name.maxLength=80;
+    function run(label,task) { return action(label, () => {panel.close();return task();}); }
+    const moveUp=run('Move page up',()=>moveCanvasPage(page,index-1)), moveDown=run('Move page down',()=>moveCanvasPage(page,index+1));
+    moveUp.disabled=index===0;
+    moveDown.disabled=index===deck.pages.length-1;
+    panel.append(name,run('Rename page',()=>{
+      page.pageName=name.value.trim();
+      savePageOrder();
+    }),run('Duplicate page',()=>duplicatePage(page)),
+      run('Edit page settings',async()=>{await changePage(page);openBoardConfiguration();}),
+      moveUp,moveDown,run('Delete page',()=>askToRemovePage(index)));
+  }
+
+  pageRows.addEventListener('contextmenu',event=>{
+    const entry=event.target.closest('[data-page-entry]');
+    if (!entry) return;
+    event.preventDefault();
+    pageActions(deck.pages[Number(entry.dataset.pageEntry)]);
+  });
+  pageRows.addEventListener('keydown',event=>{
+    const grip=event.target.closest('.lui-page-grip');
+    if (!grip || !['ArrowUp','ArrowDown','ContextMenu'].includes(event.key)) return;
+    event.preventDefault();
+    const index=Number(grip.parentElement.dataset.pageEntry);
+    const page=deck.pages[index];
+    if (event.key==='ContextMenu') {pageActions(page);return;}
+    const to=clamp(index+(event.key==='ArrowUp'?-1:1),0,deck.pages.length-1);
+    moveCanvasPage(page,to);
+    openPageList();
+    pageRows.querySelector(`[data-page-entry="${to}"] .lui-page-grip`)?.focus();
+  });
+  pageRows.addEventListener('pointerdown',event=>{
+    const grip=event.target.closest('.lui-page-grip');
+    if (!grip || !event.isPrimary || event.button!==0) return;
+    const row=grip.parentElement, index=Number(row.dataset.pageEntry);
+    pageDrag={pointer:event.pointerId,page:deck.pages[index],row,target:row};
+    grip.setPointerCapture(event.pointerId);
+    row.classList.add('lui-page-dragging');
+  });
+  pageRows.addEventListener('pointermove',event=>{
+    if (pageDrag?.pointer!==event.pointerId) return;
+    const bounds=pageRows.getBoundingClientRect();
+    const margin=24;
+    if (event.clientY<bounds.top+margin) pageRows.scrollTop-=margin;
+    else if (event.clientY>bounds.bottom-margin) pageRows.scrollTop+=margin;
+    const hit=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-page-entry]');
+    if (!hit || hit===pageDrag.target) return;
+    pageDrag.target.classList.remove('lui-page-drop-target');
+    pageDrag.target=hit;
+    if (hit!==pageDrag.row) hit.classList.add('lui-page-drop-target');
+  });
+  function finishPageDrag(event,commit) {
+    if (pageDrag?.pointer!==event.pointerId) return;
+    const {page,row,target}=pageDrag;
+    pageDrag=null;
+    row.classList.remove('lui-page-dragging');
+    target.classList.remove('lui-page-drop-target');
+    if (!commit || target===row || !target.isConnected) return;
+    moveCanvasPage(page,Number(target.dataset.pageEntry));
+    openPageList();
+  }
+  pageRows.addEventListener('pointerup',event=>finishPageDrag(event,true));
+  pageRows.addEventListener('lostpointercapture',event=>finishPageDrag(event,false));
+  pageRows.addEventListener('click',event=>{
+    if (!event.target.closest('.lui-page-grip')) return;
+    pageActions(deck.pages[Number(event.target.parentElement.dataset.pageEntry)]);
+  });
 
   async function changePage(page) {
     if (page === undefined) return;
@@ -4904,8 +5138,37 @@
     useColor.disabled = false;
   }
 
+  const colorTray=find('.lui-color-tray'), saveSwatch=find('#lui-save-swatch');
+  function renderColorTray() {
+    const target=colorPickerTarget;
+    colorTray.replaceChildren(...inkSlots.map((value,index)=>{
+      const button=document.createElement('button'), color=paletteColor(value);
+      button.type='button';
+      button.className='lui-ink-well';
+      button.style.setProperty('--chip-color',color);
+      button.setAttribute('aria-pressed',String(target.selected===index));
+      button.setAttribute('aria-label','Saved color '+(index+1)+' '+color.toUpperCase());
+      button.title=button.getAttribute('aria-label');
+      const swatch=document.createElement('span');
+      swatch.className='lui-ink-dot';
+      button.append(swatch);
+      button.onclick=()=>{
+        target.selected=index;
+        colorDraft=colorDraftFromHex(color,colorDraft.hue);
+        renderColorPicker();
+        renderColorTray();
+        colorTray.children[index].focus({preventScroll:true});
+      };
+      return button;
+    }));
+    saveSwatch.parentElement.hidden = target.slot!==null;
+    saveSwatch.disabled = target.selected<0;
+  }
+
   function openColorPicker(trigger, color, slot = null, onChoose = null, title = '') {
-    colorPickerTarget = { trigger, slot, originalHex: color, onChoose };
+    colorPickerTarget = { trigger, slot, onChoose, selected:slot ?? inkSlots.findIndex(value=>paletteColor(value)===color) };
+    saveSwatch.checked=false;
+    renderColorTray();
     colorDraft = colorDraftFromHex(color);
     find('#lui-color-title').textContent = title || (onChoose ? 'More colors' : slot === null ? 'More paper colors' : `Edit ink color ${slot + 1}`);
     find('.lui-color-sliders').open = false;
@@ -4935,15 +5198,16 @@
 
   function confirmColor() {
     if (!colorPickerTarget || !colorDraft || useColor.disabled) return;
-    const { slot, originalHex, onChoose } = colorPickerTarget;
+    const { slot, selected, onChoose } = colorPickerTarget;
+    const updateSlot = slot ?? (saveSwatch.checked ? selected : -1);
     const color = pickerColorHex(colorDraft);
     colorDialog.close();
-    if (onChoose) onChoose(color);
-    else if (slot !== null && color !== originalHex) {
-      inkSlots[slot] = color;
+    if (updateSlot>=0 && color!==paletteColor(inkSlots[updateSlot])) {
+      inkSlots[updateSlot] = color;
       renderInkPalette();
       saveNotebooks();
     }
+    if (onChoose) onChoose(color);
   }
 
   function chooseTool(selection) {
@@ -4977,6 +5241,15 @@
     if (action === 'delete') {
       if (!selectedStrokes.length) return false;
       return deleteCanvasItems(selectedStrokes);
+    }
+    if (action === 'copy') return copySelection();
+    if (action === 'paste') {
+      if (!boardClipboard.length) return false;
+      const items = selectedStrokes.length ? pointBounds(selectedStrokes.flatMap(s => s.points)) : null;
+      const anchor = items ? {x:items.left + .02, y:items.top + .02} : boardInsertionAnchor();
+      pasteSelection(anchor);
+      setPanel(null);
+      return;
     }
     if (action === 'undo') return undoCurrentBoard();
     if (action === 'redo') return redoCurrentBoard();
@@ -5020,9 +5293,12 @@
     }
   }
 
+  useColor.addEventListener('click',confirmColor);
+  colorDialog.querySelector('[data-action="cancel-color"]').addEventListener('click',()=>colorDialog.close());
   root.addEventListener('click', (event) => {
     const button = event.target.closest('button');
-    if (!button || button.hasAttribute('data-route') || button.closest('[data-screen="mini"], [data-screen="map"]')) return;
+    if (!button || event.composedPath().includes(colorDialog) || button.hasAttribute('data-route')
+      || button.closest('[data-screen="mini"], [data-screen="map"]')) return;
     const { action, pageIndex, tool: selection, inkSlot, insertShape: shape, eraseMode, textStyle, textAlign } = button.dataset;
     if (button.dataset.pageView) return setPageView(button.dataset.pageView);
     if (button.dataset.removePage !== undefined) return askToRemovePage(Number(button.dataset.removePage));
@@ -5086,15 +5362,7 @@
     }
     if (action === 'cancel-pdf') pdfDialog.close();
     if (action === 'confirm-pdf') confirmPdfPage();
-    if (action === 'cancel-color') colorDialog.close();
-    if (action === 'use-color') confirmColor();
-    if (action === 'context-copy') {
-      const masks = subsequentErasures(history(), selectedStrokes);
-      boardClipboard = structuredClone(selectedStrokes.map((item) => masks.has(item)
-        ? { ...item, erasures: [...(item.erasures || []), ...masks.get(item)] } : item));
-      setPanel(null);
-      boardStatus(`${boardClipboard.length} copied`);
-    }
+    if (action === 'context-copy') copySelection();
     if (action === 'context-paste') {
       pasteSelection();
       setPanel(null);
@@ -5124,6 +5392,19 @@
     if (action === 'context-insert-text' || action === 'board-insert-text') {
       finishInk();
       openInlineText(action === 'board-insert-text' ? boardInsertionAnchor() : contextAnchor);
+    }
+    if (action === 'context-text-tags') {
+      let item=selectedTextBox();
+      if (!item) return;
+      setPanel(null);
+      const key=inkKey();
+      window.lectureLinks.tagLocation(item.text,item.textTags,tags=>{
+        const entries=history();
+        if (key!==inkKey() || !entries.includes(item)) return;
+        const updated={...item,textTags:tags};
+        commitBoardEdit(key,entries.map(entry=>entry===item?updated:entry),[updated]);
+        item=updated;
+      });
     }
     if (action === 'context-edit-image' && selectedStrokes.length === 1) openImageEditor(selectedStrokes[0]);
     if (action === 'context-create-image') createImageFromSelection();
@@ -5633,6 +5914,7 @@
   function persistCanvasPage(documentId, details, id, size) {
     const entries = boardInk.get(id) || [];
     savedBoardInk.set(id, encodeStrokes(entries));
+    details.textTags=[...new Set(entries.flatMap(entry=>entry.object==='text' ? entry.textTags || [] : []))];
     if (size.width && size.height) {
       markPreviewRevision(details, size);
       if (deck.continuous) pageStack.refresh(details);
@@ -5673,15 +5955,15 @@
     const section = notebook.groups[index].name?.trim();
     const record = {
       kind: 'canvas', id, title: details?.name || 'Canvas ' + number,
-      tags: details.tags || [], notebook: notebook.name, createdAt: details.createdAt,
+      tags: [...new Set([...(details.tags || []),...pages.flatMap(page=>page.textTags || [])])], notebook: notebook.name, createdAt: details.createdAt,
       pageVersions:pages.map(p => String(p.previewVersion || p.thumbnailRevision || 0)),
       searchPages: requested => pages.flatMap((page,index) => {
         if (requested && deck.key(page)!==requested) return [];
         const pageId = deck.key(page), entries = savedBoardInk.get(pageId) || [];
-        return {page:index+1, pageId, text:entries.map(e => e.object==='text' ? e.text : e.object==='equation' ? e.source : '').filter(t => typeof t === 'string').join('\n')};
+        return {page:index+1, pageId, text:entries.map(e => e.object==='text' ? [e.text,...(e.textTags || [])].join(' ') : e.object==='equation' ? e.source : '').filter(t => typeof t === 'string').join('\n')};
       }),
       pages: pages.length, pageIds: pages.map(page => deck.key(page)), pagePreview, paperSize: number => pages[number - 1]?.page,
-      previewVersion: JSON.stringify(pages.map(page => [page.id, page.previewVersion])),
+      previewVersion: JSON.stringify(pages.map(page => [page.id, page.pageName, page.previewVersion])),
       preview: () => pagePreview(1),
       open() { window.lectureWorkspace.documents.open(record); }
     };
@@ -5742,6 +6024,22 @@
       window.lecturePreviews.forget('legacy-canvas/' + key)]));
   }
 
+  function useSharedColorPicker(input,title) {
+    input.addEventListener('click',event=>{
+      event.preventDefault();
+      if (input.disabled) return;
+      openColorPicker(input,input.value,null,color=>{
+        if (input===defaultTextColorInput) {input.value=color;return;}
+        if (input.value===color) return;
+        input.value=color;
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      },title);
+    });
+  }
+  useSharedColorPicker(textColor,'Text color');
+  useSharedColorPicker(inkPropertyInputs.color,'Ink color');
+  useSharedColorPicker(defaultTextColorInput,'Default text color');
   window.lectureUI.chooseColor = (trigger, color, callback, title) => openColorPicker(trigger, color, null, callback, title);
   window.lectureUI.paperAssets = { import: readGalleryImage, data: id => boardImages.get(id)?.data, release: id => boardImages.delete(id) };
   function canvasOutput() {
