@@ -8,21 +8,27 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "com.lectureboard.workspace"
 ACTIVITY = PACKAGE + "/.MainActivity"
+DUMP_PATH = "/data/local/tmp/atlas-smoke.xml"
 # Numeric fixtures are unaffected by the emulator keyboard's capitalization.
 TITLE = "879401623"
 BODY = "5632849170"
 # Older Android WebViews expose the value of an input without its accessible name.
 EDITABLE_VALUES = {"Document title": "Untitled note", "Note body": "", "Search Library": ""}
 
-def adb(*args):
-    return subprocess.check_output(["adb", "-s", os.environ["ANDROID_SERIAL"], *args], text=True, errors="replace", timeout=25)
+def adb(*args, stderr=None):
+    return subprocess.check_output(
+        ["adb", "-s", os.environ["ANDROID_SERIAL"], *args],
+        text=True, errors="replace", timeout=25, stderr=stderr,
+    )
 
 def find(label, editable=False):
     deadline = time.monotonic() + 45
     root = None
     while time.monotonic() < deadline:
         try:
-            dump = adb("shell", "uiautomator", "dump", "/data/local/tmp/atlas-smoke.xml")
+            # The helper can return success with a diagnostic on stderr and no XML.
+            dump = adb("shell", f"rm -f {DUMP_PATH} && uiautomator dump {DUMP_PATH}",
+                       stderr=subprocess.STDOUT)
             if "null root node" in dump:
                 time.sleep(.2)
                 continue
@@ -32,7 +38,7 @@ def find(label, editable=False):
             # Android can reclaim the dump helper during an activity restart.
             time.sleep(.2)
             continue
-        root = ET.fromstring(adb("shell", "cat", "/data/local/tmp/atlas-smoke.xml"))
+        root = ET.fromstring(adb("shell", "cat", DUMP_PATH))
         value_matches = []
         for node in root.iter("node"):
             attributes = node.attrib
