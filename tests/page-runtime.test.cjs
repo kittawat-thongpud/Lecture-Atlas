@@ -118,6 +118,13 @@ test('Canvas inserts and edits LaTeX, preserves the selected object and restores
     const b = await frame.boundingBox();
     return {x:b.x + b.width / 2, y:b.y + b.height / 2};
   };
+  await button(page,'Show properties').click();
+  const align = page.getByRole('group',{name:'Equation alignment'});
+  for (const side of ['right','left','center']) {
+    await button(align,'Align '+side).click();
+    await page.waitForFunction(side=>document.querySelector('#lui-ink-property-bar [data-text-align="'+side+'"]').getAttribute('aria-pressed')==='true',side);
+  }
+  await button(page,'Hide properties').click();
   const position = await center();
   await page.mouse.click(position.x, position.y);
   await dialog.getByRole('heading', {name:'Edit equation'}).waitFor();
@@ -137,6 +144,7 @@ test('Canvas inserts and edits LaTeX, preserves the selected object and restores
   };
   const saved = await read();
   assert.deepEqual(saved.map(eq => eq.source), [revised]);
+  assert.equal(saved[0].alignment,'center');
   await page.reload();
   await page.getByRole('button', {name:/^Untitled canvas /}).click();
   await page.mouse.click(position.x, position.y, {button:'right'});
@@ -1426,11 +1434,13 @@ test('Canvas keyboard operations copy across pages and delete with both shortcut
   await button(page,'Insert').click();
   await button(page,'Insert shape').click();
   await button(page,'Arrow').click();
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
   await page.keyboard.press('Control+c');
   await page.getByText('1 copied',{exact:true}).waitFor();
   await button(page,'Add page').click();
   await page.keyboard.press('Control+v');
   await page.getByText('1 pasted',{exact:true}).waitFor();
+  await button(page,'Drag end to change length').waitFor();
   const saved=async count=>{
     await eventually(()=>page.evaluate(async()=>{
       const current=lectureCanvas.location().at.pageId;
@@ -1545,8 +1555,8 @@ test('Text tags track their locations and color swatches and shape settings pers
   await page.locator('.lc-doc[data-item-kind="note"]').waitFor();
   await page.getByRole('searchbox').clear();
   await button(page,'App settings').click();await button(page,'Shape recognition').click();
-  await page.getByLabel('Shape',{exact:true}).selectOption('arrow');
-  await page.getByLabel('Minimum similarity').fill('97');
+  assert.ok(await page.locator('#recognition-options input[type=range]').count() > 10);
+  await page.getByLabel('Arrow minimum similarity',{exact:true}).fill('97');
   await button(page,'Close settings').click();
   await create(page,'New Canvas');
   await button(page,'Insert').click();await button(page,'Insert text').click();
@@ -1566,8 +1576,8 @@ test('Text tags track their locations and color swatches and shape settings pers
   await page.locator('.lui-text-tag').getByText('#Estimation').waitFor();
   await button(page,'Back').click();await page.reload();
   await button(page,'App settings').click();await button(page,'Shape recognition').click();
-  await page.getByLabel('Shape',{exact:true}).selectOption('arrow');
-  assert.equal(await page.getByLabel('Minimum similarity').inputValue(),'97');
+  assert.ok(await page.locator('#recognition-options input[type=range]').count() > 10);
+  assert.equal(await page.getByLabel('Arrow minimum similarity',{exact:true}).inputValue(),'97');
   await button(page,'Close settings').click();
   await page.locator('.lc-doc[data-item-kind="canvas"] .lc-doc-open').click();
   await page.locator('.lui-text-tag').getByText('#Estimation').waitFor();
@@ -1890,4 +1900,212 @@ test('incremental snapshots keep immutable revisions, reorders, images and block
     return JSON.stringify(await lectureCanvasStorage.read())===JSON.stringify(state);
   });
   assert.equal(checked,true);
+});
+
+test('Canvas imports clipboard text as editable text and prefers copied images over browser URLs',async t=>{
+  const page=await workspace(t);
+  await create(page,'New Canvas');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await page.evaluate(()=>navigator.clipboard.writeText('Atlas ไทย 中文'));
+  await page.keyboard.press('Control+v');
+  await page.getByText('Text pasted',{exact:true}).waitFor();
+  await page.keyboard.press('Control+c');
+  await page.getByText('1 copied',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'Atlas ไทย 中文');
+  await page.evaluate(async()=>{
+    const image=document.createElement('canvas');
+    image.width=80;image.height=40;
+    image.getContext('2d').fillRect(0,0,80,40);
+    const data=new DataTransfer();
+    data.setData('text/plain','https://example.org/photo.png');
+    data.items.add(new File([await new Promise(resolve=>image.toBlob(resolve))],'photo.png',{type:'image/png'}));
+    document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true}));
+  });
+  await page.getByText('Image placed',{exact:true}).waitFor();
+  await button(page,'Back').click();
+  const items=await page.evaluate(async()=>(await lectureCanvasStorage.read()).ink[0][1]);
+  assert.deepEqual(items.map(item=>item.object),['text','image']);
+  assert.equal(items[0].textBox,true);
+  assert.equal(items[0].text,'Atlas ไทย 中文');
+  assert.ok(items[1].asset);
+});
+
+test('Brush accepts tenths and rectangle corner resize pins the opposite corner, then snaps while dragging',async t=>{
+  const page=await workspace(t);
+  await create(page,'New Canvas');
+  const brush=page.locator('[data-tool="brush"]');
+  await brush.click();await brush.click();
+  await page.locator('#lui-tool-width').fill('0.1');
+  await page.mouse.click(800,600);
+  await page.mouse.move(300,350);await page.mouse.down();await page.mouse.move(400,400,{steps:5});await page.mouse.up();
+  await button(page,'Insert').click();await button(page,'Insert shape').click();await button(page,'Rectangle').click();
+  const corner=async i=>button(page,'Resize corner '+i).boundingBox();
+  const fixed=await corner(3);
+  const box=await corner(1);
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
+  await page.mouse.move(box.x+box.width/2-40,box.y+box.height/2-30,{steps:5});await page.mouse.up();
+  assert.ok(Math.abs((await corner(3)).x-fixed.x)<1);
+  assert.ok(Math.abs((await corner(1)).x-box.x+40)<1);
+  const frame=await page.locator('.lui-selection-frame:visible').boundingBox();
+  const world=await page.locator('.lui-board-world:visible').boundingBox();
+  const x=frame.x+frame.width/2, y=frame.y+frame.height/2;
+  await page.mouse.move(x,y);await page.mouse.down();
+  await page.mouse.move(world.x+world.width/2+3,y+70,{steps:5});
+  await page.locator('.guide-x:visible').waitFor();
+  await page.mouse.up();
+  assert.equal(await page.locator('.lui-snap-guide:visible').count(),0);
+  const moved=await page.locator('.lui-selection-frame:visible').boundingBox();
+  assert.ok(Math.abs(moved.x+moved.width/2-world.x-world.width/2)<1);
+  await button(page,'Back').click();
+  const entries=await page.evaluate(async()=>(await lectureCanvasStorage.read()).ink[0][1]);
+  assert.equal(entries[0].width,.1);
+});
+
+test('Drawn triangle and rectangle infer orientation about a fixed center and can return to zero', async t=>{
+  const page=await workspace(t);
+  const angles=await page.evaluate(()=>{
+    const turn=Math.PI/6;
+    const rotate=([x,y])=>({x:100+x*Math.cos(turn)-y*Math.sin(turn),y:150+x*Math.sin(turn)+y*Math.cos(turn)});
+    return [['triangle',[[0,-40],[30,20],[-30,20],[0,-40]]],['rectangle',[[-40,-20],[40,-20],[40,20],[-40,20],[-40,-20]]]]
+      .map(([shape,base])=>{
+        const frame=lectureShapes.geometry({shape},base.map(rotate));
+        const restored=base.map(rotate).map(point=>lectureShapes.project(frame,point));
+        return [Math.round(frame.angle*180/Math.PI),Math.round(frame.center.x),Math.round(frame.center.y),
+          restored.every((point,i)=>Math.abs(point.x-base[i][0])<.001 && Math.abs(point.y-base[i][1])<.001)];
+      });
+  });
+  assert.deepEqual(angles,[[30,100,150,true],[30,100,150,true]]);
+});
+
+test('Shape snapping tracks nearby object edges and centers with independent zoom tolerances', async t=>{
+  const page=await workspace(t);
+  const result=await page.evaluate(()=>{
+    const align=lectureShapes.alignment({left:30,right:70,top:15,bottom:45},
+      [{left:150,right:210,top:120,bottom:180}],{width:600,height:400});
+    const shift={x:77,y:122};
+    const match=align(shift,{x:4,y:3});
+    const outside=align({x:77,y:122},{x:1,y:1});
+    return {shift,match,outside};
+  });
+  assert.deepEqual(result,{shift:{x:80,y:120},match:{x:150,y:150},outside:{}});
+});
+
+test('Clipboard PNG from a separate browser page pastes via Canvas menu and copies back as an image',async t=>{
+  const page=await workspace(t);
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await create(page,'New Canvas');
+  const browserPage=await page.context().newPage();
+  await browserPage.goto(new URL('/canvas.css',page.url()).href);
+  await browserPage.bringToFront();
+  await browserPage.evaluate(async()=>{
+    const image=document.createElement('canvas');
+    image.width=72;image.height=48;
+    const ctx=image.getContext('2d');
+    ctx.fillStyle='red';ctx.fillRect(0,0,72,48);
+    const png=await new Promise(resolve=>image.toBlob(resolve));
+    await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);
+  });
+  await page.bringToFront();
+  await page.locator('[data-tool="lasso"]').click();
+  await page.mouse.click(470,390,{button:'right'});
+  await page.locator('[data-action="context-paste"]').click();
+  await page.getByText('Image placed',{exact:true}).waitFor();
+  await page.keyboard.press('Control+c');
+  await page.getByText('1 copied',{exact:true}).waitFor();
+  await browserPage.bringToFront();
+  const pixel=await browserPage.evaluate(async()=>{
+    const [entry]=await navigator.clipboard.read();
+    const image=await createImageBitmap(await entry.getType('image/png'));
+    const ctx=document.createElement('canvas').getContext('2d');
+    ctx.drawImage(image,0,0);
+    return [...ctx.getImageData(image.width/2,image.height/2,1,1).data];
+  });
+  assert.ok(pixel[0]>240 && pixel[1]<15 && pixel[2]<15 && pixel[3]===255);
+});
+
+test('Recognized slanted rectangle displays its drawn angle and Rotate resets it to horizontal',async t=>{
+  const page=await workspace(t);
+  await create(page,'New Canvas');
+  const theta=Math.PI/6;
+  const points=[[-120,-55],[120,-55],[120,55],[-120,55],[-120,-55]].map(([x,y])=>
+    [480+x*Math.cos(theta)-y*Math.sin(theta),390+x*Math.sin(theta)+y*Math.cos(theta)]);
+  await page.mouse.move(...points[0]);await page.mouse.down();
+  for(const [x,y] of points.slice(1)) await page.mouse.move(x,y,{steps:12});
+  await page.mouse.up();
+  await page.locator('[data-tool="lasso"]').click();
+  await page.mouse.click(...points[0],{button:'right'});
+  await page.locator('[data-action="context-recognize"]').click();
+  await button(page,'Resize corner 1').waitFor();
+  await page.mouse.click(480,390,{button:'right'});
+  await page.locator('[data-action="context-rotate"]').click();
+  const angle=page.locator('#lui-transform-angle');
+  assert.ok(Math.abs(Number(await angle.inputValue())-30)<2);
+  await angle.fill('0');
+  await page.locator('[data-action="context-transform-apply"]').click();
+  const corners=await Promise.all([1,2,3,4].map(i=>button(page,'Resize corner '+i).boundingBox()));
+  const top=corners.sort((a,b)=>a.y-b.y).slice(0,2);
+  assert.ok(Math.abs(top[0].y-top[1].y)<1);
+  assert.ok(Math.abs(corners.reduce((sum,c)=>sum+(c.x+c.width/2)/4,0)-480)<2);
+});
+
+test('Animated GIFs play only in the visible active editor, with static Canvas references on Board',async t=>{
+  const page=await workspace(t);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const file={name:'motion.gif',mimeType:'image/gif',buffer:require('./jitter/gif-fixture.cjs').gif()};
+  const playing=async scope=>{
+    const img=page.locator(scope+' .atlas-gif[src]');
+    await img.waitFor();
+    await page.waitForFunction(selector=>document.querySelector(selector)?.naturalWidth===160,scope+' .atlas-gif[src]');
+    const shots=new Set();
+    for(let i=0;i<8 && shots.size<2;i++){
+      shots.add((await img.screenshot()).toString('base64'));
+      await delay(63);
+    }
+    assert.equal(shots.size,2,'GIF must display different frames');
+  };
+  const canvas='.lui-motion-layers',board='.lb-world';
+  await create(page,'New Canvas');
+  await button(page,'Insert').click();await button(page,'Insert image').click();
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),button(page,'From device').click()]);
+  await picker.setFiles(file);
+  await playing(canvas);
+  const host=page.locator(canvas+' > div');
+  await host.evaluate(el=>el.style.translate='9000px 0');
+  await page.locator('.atlas-gif[src]').waitFor({state:'detached'});
+  await host.evaluate(el=>el.style.translate='');
+  await playing(canvas);
+  await button(page,'Add page').click();
+  await page.locator('.atlas-gif[src]').waitFor({state:'detached'});
+  await button(page,'Back').click();await page.reload();
+  await create(page,'New Board');
+  await button(page,'Add reference').click();
+  await page.locator('.lb-choices button').filter({hasText:/Untitled canvas/i}).click();
+  await page.locator('.lb-ref-page img').waitFor();
+  assert.equal(await page.locator('.atlas-gif[src]').count(),0);
+  await button(page,'Add reference').click();
+  await page.locator('.lb-gif-upload input').setInputFiles(file);
+  await playing(board);
+  const card=button(page,'Select motion.gif');
+  const transform=await card.evaluate(el=>el.style.transform);
+  await card.evaluate(el=>el.style.transform='translate(9000px,9000px)');
+  await page.locator('.atlas-gif[src]').waitFor({state:'detached'});
+  await card.evaluate((el,value)=>el.style.transform=value,transform);
+  await playing(board);
+  await page.locator('.lb-paged-card').click();
+  await button(page,'Open').click();
+  await playing(canvas);
+  assert.equal(await page.locator(board+' .atlas-gif[src]').count(),0);
+  await button(page,'Back').click();await playing(board);
+  await button(page,'Back to Library').click();
+  await page.locator('.atlas-gif[src]').waitFor({state:'detached'});
+  await page.reload();await page.locator('[data-item-kind="map"] .lc-doc-open').click();await playing(board);
+  const bytes=await page.evaluate(async()=>{
+    const {data,gifs}=await lectureBoard.exportBundle(lectureBoard.location());
+    const ref=data.nodes.find(n=>n.kind==='canvas');
+    const {media}=await lectureCanvas.exportBundle({id:ref.ref});
+    return [gifs[0][1],media[0][1]];
+  });
+  assert.deepEqual(bytes,Array(2).fill('data:image/gif;base64,'+file.buffer.toString('base64')));
+  assert.deepEqual(errors,[]);
 });

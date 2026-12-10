@@ -31,6 +31,7 @@
       activePageBorder: ['Active page border thickness', 2, 1, 4, .5, '--active-page-border'],
       controlBorder: ['Control border thickness', 1, .5, 3, .5, '--control-border'],
       selectionTarget: ['Selection handle touch target', 44, 32, 64, 2, '--selection-target'],
+      snapPx: ['Alignment snap distance (0 disables)', 6, 0, 20, 1],
       shapeHandleGap: ['Shape size handle spacing', 18, 8, 36, 2],
       selectionHit: ['Selection hit tolerance', 7, 3, 20, 1]
     }

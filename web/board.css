@@ -70,3 +70,6 @@
   #lecture-app-ui .lb-tools .lui-quiet { padding-inline: 8px; }
   #lecture-app-ui .lb-properties { gap: 5px; }
 }
+
+#lecture-app-ui .lb-picker .lb-add-gif { width:100%; color:var(--brand); background:var(--brand-wash); --art-size:26px; }
+#lecture-app-ui .lb-node-head [data-art="gallery"] { --art-size:24px; flex-shrink:0; }

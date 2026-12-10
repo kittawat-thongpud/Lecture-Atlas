@@ -20,19 +20,43 @@
     return angle - Math.round(angle / quarterTurn) * quarterTurn;
   }
 
-  function geometry(shape, points, bounds) {
+  // A symmetric drawing has several equivalent zeroes. Use the nearest upright
+  // orientation initially, then retain its axis through subsequent transforms.
+  function orientation(kind, vertices, center) {
+    const bearing = (a,b) => Math.atan2(b.y-a.y,b.x-a.x);
+    const horizontal = (angle, period=Math.PI) => angle - Math.round(angle/period)*period;
+    if (kind === 'circle') return 0;
+    if (kind === 'oval') return ellipseAngle([...vertices,vertices[0]], center);
+    if (kind === 'semicircle') return horizontal(bearing(vertices[0], vertices.at(-1)));
+    if (kind === 'rectangle' || kind === 'square') return horizontal(bearing(vertices[0],vertices[1]),quarterTurn);
+    if (['diamond','star','pentagon','hexagon','heptagon','octagon'].includes(kind)) {
+      const tips = kind === 'star' ? vertices.filter(p => Math.hypot(p.x-center.x,p.y-center.y) >=
+        vertices.reduce((sum,v)=>sum+Math.hypot(v.x-center.x,v.y-center.y),0)/vertices.length) : vertices;
+      return tips.map(p=>horizontal(bearing(center,p)+quarterTurn,2*Math.PI)).sort((a,b)=>Math.abs(a)-Math.abs(b))[0] || 0;
+    }
+    const edges = vertices.map((p,i)=>horizontal(bearing(p,vertices[(i+1)%vertices.length])));
+    if (kind === 'triangle' && vertices.length === 3) {
+      // The base is opposite the apex between the two most similar legs.
+      const lengths = vertices.map((p,i)=>Math.hypot(p.x-vertices[(i+1)%3].x,p.y-vertices[(i+1)%3].y));
+      const score = i => Math.abs(lengths[(i+1)%3]-lengths[(i+2)%3]);
+      const base = [0,1,2].sort((i,j)=>score(i)-score(j) || Math.abs(edges[i])-Math.abs(edges[j]))[0];
+      const apex = vertices[(base+2)%3];
+      const direction = bearing(vertices[base], vertices[(base+1)%3]);
+      return Math.cos(direction)*(apex.y-center.y)-Math.sin(direction)*(apex.x-center.x) > 0
+        ? horizontal(direction + Math.PI,2*Math.PI) : direction;
+    }
+    return edges.sort((a,b)=>Math.abs(a)-Math.abs(b))[0];
+  }
+
+  function geometry(shape, points) {
     const kind = shape.shape;
     const ellipse = ovalFamily.has(kind);
     const tip = kind === 'semicircle' ? points.at(-2) : points[Math.floor((points.length - 1) / 2)];
-    const center = ellipse ? midpoint(points[0], tip) : midpoint({x:bounds.left,y:bounds.top}, {x:bounds.right,y:bounds.bottom});
-    let angle = (shape.rotation || 0) * toRadians;
-    if (Number.isFinite(shape.shapeAxis)) angle = shape.shapeAxis;
-    else if (kind === 'oval') angle = ellipseAngle(points, center);
-    else if (kind === 'rectangle' || kind === 'square') {
-      const side = delta(points[1], points[0]);
-      const edge = Math.atan2(side.y,side.x);
-      angle = edge - Math.round((edge - angle) / quarterTurn) * quarterTurn;
-    }
+    const vertices = points.slice(0,-1);
+    const center = ellipse ? midpoint(points[0], tip) : vertices.reduce((c,p) =>
+      ({x:c.x+p.x/vertices.length, y:c.y+p.y/vertices.length}),{x:0,y:0});
+    const angle = Number.isFinite(shape.shapeAxis) ? shape.shapeAxis :
+      Number.isFinite(shape.rotation) ? shape.rotation * toRadians : orientation(kind, vertices, center);
     const axisX = { x: Math.cos(angle), y: Math.sin(angle) };
     const axisY = { x: -axisX.y, y: axisX.x };
     const local = points.map(point => {
@@ -46,6 +70,8 @@
     const uniform = kind === 'circle' || kind === 'semicircle' || kind === 'square';
     const handles = [];
     if (ellipse) handles.push({ key:'center', label:'Move shape by its center', point:center });
+    if (kind === 'rectangle' || kind === 'square') vertices.forEach((point,index) =>
+      handles.push({ key:'corner-' + index, label:'Resize corner ' + (index + 1), point }));
     if (uniform) {
       const radius = kind === 'semicircle' ? points[Math.floor((points.length - 2) / 2)] : at(high.x, middle.y);
       handles.push({ key:'radius', label:kind === 'square' ? 'Scale square' : 'Adjust radius', point:radius });
@@ -65,5 +91,42 @@
     return { x: dot(offset, frame.axisX), y: dot(offset, frame.axisY) };
   }
 
-  window.lectureShapes = { geometry, project, delta, dot };
+  const stops = (low,high) => [low,(low+high)/2,high];
+  function alignment(bounds, targets, size) {
+    const axes = [
+      ['x','left','right',size.width], ['y','top','bottom',size.height]
+    ].map(([key,low,high,extent]) => {
+      const origin = stops(bounds[low], bounds[high]);
+      const guides = stops(0,extent);
+      for (const box of targets) guides.push(...stops(box[low],box[high]));
+      guides.sort((a,b)=>a-b);
+      return { key, origin, guides, min:Math.min(0,-bounds[low]), max:Math.max(0,extent-bounds[high]) };
+    });
+    return (shift,tolerance) => {
+      const matches = {};
+      for (const {key,origin,guides,min,max} of axes) {
+        let best = tolerance[key], offset = shift[key];
+        for (const start of origin) {
+          const value = start + shift[key];
+          let lo=0, hi=guides.length;
+          while (lo<hi) {
+            const mid=(lo+hi)>>>1;
+            if (guides[mid]<value) lo=mid+1;
+            else hi=mid;
+          }
+          for (const guide of [guides[lo-1],guides[lo]]) {
+            const gap = Math.abs(guide-value);
+            if (gap<=best && guide-start>=min && guide-start<=max) {
+              best=gap;
+              matches[key]=guide;
+              offset=guide-start;
+            }
+          }
+        }
+        shift[key]=offset;
+      }
+      return matches;
+    };
+  }
+  window.lectureShapes = { geometry, project, delta, dot, alignment };
 })();

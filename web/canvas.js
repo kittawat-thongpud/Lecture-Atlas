@@ -447,7 +447,7 @@
     pen: { label: 'Pen', width: 6, min: 1, max: 24, opacity: 100 },
     pencil: { label: 'Pencil', width: 3, min: 1, max: 16, opacity: 78, grade: 'HB' },
     fountain: { label: 'Fountain pen', width: 8, min: 2, max: 26, opacity: 100, angle: 45, response: 'balanced' },
-    brush: { label: 'Brush', width: 18, min: 2, max: 56, opacity: 100, response: 'balanced', taper: true },
+    brush: { label: 'Brush', width: 18, min: .1, step: .1, max: 56, opacity: 100, response: 'balanced', taper: true },
     marker: { label: 'Highlighter', width: 24, min: 4, max: 48, opacity: 32, angle: 78 },
     erase: { label: 'Eraser', width: 24, min: 6, max: 64, opacity: 100, color: 'Graphite', mode: 'point' },
     lasso: { label: 'Select', width: 2, opacity: 100, color: 'Purple' },
@@ -493,6 +493,8 @@
   const boardEdits = new Map();
   const boardRedo = new Map();
   const boardImages = new Map();
+  const motion = window.lectureMotion;
+  const animatedAssets = new Set();
   const makeNotebook = (id, name) => ({ id, name, groups: [{ boards: [1] }], selected: 1 });
   let notebooks = [];
   let current = makeNotebook('draft-0', 'Untitled canvas');
@@ -522,7 +524,7 @@
   let statusTimer;
   let holdResultTimer;
   let contextAnchor;
-  let boardClipboard = [];
+  let boardClipboard = [], clipboardSize;
   let equationEdit;
   let imageEdit;
   let inlineTextEdit;
@@ -588,31 +590,31 @@
     return Number.isInteger(value) && value>=65 && value<=100 ? value : similarityDefault(kind);
   };
   const similarityTolerance = kind => (100-similarity(kind))/(100-similarityDefault(kind));
-  const similarityShape = find('#recognition-kind'), similaritySlider=find('#recognition-similarity');
-  const similarityValue=similaritySlider.nextElementSibling;
-  for (const [kind,label] of Object.entries(shapeNames)) similarityShape.add(new Option(label,kind));
-  function renderSimilarity() {
-    similaritySlider.value=similarity(similarityShape.value);
-    similarityValue.textContent=similaritySlider.value+'%';
+  const recognitionList = find('#recognition-options');
+  for (const [kind,label] of Object.entries(shapeNames)) {
+    const row = document.createElement('div');
+    row.className = 'lui-similarity-row';
+    const id = 'similarity-' + kind;
+    row.innerHTML = '<label for="'+id+'">'+label+'</label><input id="'+id+'" type="range" min="65" max="100" step="1" aria-label="'+label+' minimum similarity"><output for="'+id+'"></output><button type="button" class="lui-quiet" aria-label="Reset '+label+'">Reset</button>';
+    const slider = row.querySelector('input');
+    const update = () => {
+      slider.value = similarity(kind);
+      row.querySelector('output').textContent = slider.value + '%';
+    };
+    const save = () => {
+      try { localStorage.setItem(similarityKey,JSON.stringify(similaritySettings)); } catch {}
+    };
+    slider.oninput = () => { similaritySettings[kind] = slider.valueAsNumber; update(); };
+    slider.onchange = save;
+    row.querySelector('button').onclick = () => { delete similaritySettings[kind]; update(); save(); };
+    update();
+    recognitionList.append(row);
   }
-  function saveSimilarity() {
-    try {localStorage.setItem(similarityKey,JSON.stringify(similaritySettings));} catch {}
-  }
-  similarityShape.onchange=renderSimilarity;
-  similaritySlider.oninput=()=>{
-    similaritySettings[similarityShape.value]=similaritySlider.valueAsNumber;
-    similarityValue.textContent=similaritySlider.value+'%';
-  };
-  similaritySlider.onchange=saveSimilarity;
-  find('#recognition-default').onclick=()=>{
-    delete similaritySettings[similarityShape.value];saveSimilarity();renderSimilarity();
-  };
-  renderSimilarity();
   find('#lui-shape-system-settings').onclick=()=>{
     const dialog=find('#app-settings');
     dialog.querySelector('[data-settings-section="recognition"]').click();
     window.lecturePanels.showDialog(dialog);
-    similarityShape.focus();
+    recognitionList.querySelector('input').focus();
   };
   const { fixedPaper, paperResolution, paintPaperColor, sheetSize } = window.lecturePaper;
   const painter = createInkPainter(() => document.createElement('canvas'), paletteColor);
@@ -1168,16 +1170,19 @@
     }
     if (stroke.object === 'equation') {
       const color = paletteColor(stroke.color, dark);
+      const alignment = normalizeTextAlignment(stroke.alignment);
+      const offset = textAlignmentOffsets[alignment];
       const { image } = equationImage(stroke.source, color);
       if (image) {
         const factor = Math.min(Math.max(1, box.width - 8) / image.width, Math.max(1, box.height - 8) / image.height);
         const width = image.width * factor, height = image.height * factor;
-        context.drawImage(image, box.left + 4, box.top + (box.height - height) / 2, width, height);
+        context.drawImage(image, box.left + 4 + offset * (box.width - width - 8), box.top + (box.height - height) / 2, width, height);
       } else {
         context.fillStyle = color;
         context.font = `${clamp(box.height * .64, 10, 28)}px Cambria Math, 'Times New Roman', serif`;
         context.textBaseline = 'middle';
-        context.fillText(formatEquation(stroke.source), box.left + 3, (box.top + box.bottom) / 2, Math.max(1, box.width - 6));
+        context.textAlign = alignment;
+        context.fillText(formatEquation(stroke.source), box.left + 3 + offset * (box.width - 6), (box.top + box.bottom) / 2, Math.max(1, box.width - 6));
       }
     } else if (stroke.object === 'text') {
       const pad = Math.min(7, box.height / 8);
@@ -1268,6 +1273,7 @@
     const interval = Math.max(1, Math.ceil(stroke.points.length / 240));
     const polygon = stroke.points.filter((_, i) => i % interval === 0).map(pixels);
     const transform = ink.getTransform();
+    const underlays = Array.from(motionLayers.querySelectorAll('canvas'),canvas=>canvas.getContext('2d'));
     setBoardSelection(history().filter((item) => {
       if (item.tool === 'erase') return false;
       const layer = layerFor(item);
@@ -1284,7 +1290,8 @@
           const candidate = { x: point.x + (next.x - point.x) * t, y: point.y + (next.y - point.y) * t };
           const px = Math.floor(candidate.x * transform.a + transform.e), py = Math.floor(candidate.y * transform.d + transform.f);
           if (px >= 0 && py >= 0 && px < inkCanvas.width && py < inkCanvas.height &&
-            polygonContains(polygon, candidate) && layer.getImageData(px, py, 1, 1).data[3]) return true;
+            polygonContains(polygon, candidate) && (layer.getImageData(px, py, 1, 1).data[3] ||
+              layer === ink && underlays.some(ctx=>ctx.getImageData(px,py,1,1).data[3]))) return true;
         }
         return false;
       });
@@ -1332,7 +1339,7 @@
   function shapeGeometry(stroke) {
     if (!stroke?.shape || stroke.points.length < 3 || shapeEndpoints(stroke)) return null;
     const points = stroke.points.map(pixels);
-    return window.lectureShapes.geometry(stroke, points, pointBounds(points));
+    return window.lectureShapes.geometry(stroke, points);
   }
 
   function selectionShapeHandles(stroke, view, scaleX, scaleY) {
@@ -1477,7 +1484,9 @@
     if (overlaps) {
       applyRaster(painted);
       InkReplayCache.draw(job.images,[ink,highlightInk]);
-      replayInk(entries.slice(job.prefix.length),canvasSize,darkPaper,wetInk,layerFor,painted);
+      const tail = entries.slice(job.prefix.length);
+      if (tail.some(animatedImage)) paintMotion(tail,painted,()=>false,true);
+      else replayInk(tail,canvasSize,darkPaper,wetInk,layerFor,painted);
     }
     if (replayCache.store(job.key,job.prefix,job.images)) job.images = null;
     stopViewportJob();
@@ -1538,31 +1547,132 @@
     }));
   }
 
+  const motionLayers = document.createElement('div');
+  motionLayers.className = 'lui-motion-layers';
+  motionLayers.hidden = true;
+  inkCanvas.before(motionLayers);
+  function trimMotion(count = 0) {
+    while (motionLayers.childElementCount > count) {
+      const layer = motionLayers.lastElementChild;
+      motion.detach(layer);
+      layer.remove();
+    }
+    motionLayers.hidden = !count;
+  }
+  function animatedImage(stroke) {
+    return stroke.object === 'image' && animatedAssets.has(stroke.asset);
+  }
+  function positionMotion(host,stroke) {
+    const box = pointBounds(stroke.points.map(pixels));
+    const media = boardImages.get(stroke.asset);
+    const edit = imageAdjust.draft(stroke.imageAdjustment);
+    const [start,,end] = edit.crop;
+    const rotated = edit.turns%2;
+    const original = media.image || media;
+    const size = {width:(rotated ? original.height : original.width)*(end.x-start.x),
+      height:(rotated ? original.width : original.height)*(end.y-start.y)};
+    const fit = Math.min(box.width / size.width,box.height / size.height);
+    const width = size.width*fit, height = size.height*fit;
+    Object.assign(host.style,{left:box.left+(box.width-width)/2+'px',top:box.top+(box.height-height)/2+'px',
+      width:width+'px',height:height+'px',opacity:stroke.opacity/100,transform:'rotate('+(stroke.rotation || 0)+'deg)'});
+    if (host.asset !== stroke.asset) {
+      host.asset = stroke.asset;
+      host.picture = motion.attach(host,async()=>{
+        if (!media.blob) await media.ready;
+        return media.blob;
+      });
+      host.clip = document.createElement('div');
+      host.clip.className = 'lui-motion-clip';
+      host.clip.append(host.picture);
+      host.append(host.clip);
+    }
+    host.clip.style.transform = imageAdjust.identity(edit.warp) ? '' : imageAdjust.cssWarp(edit.warp,width,height);
+    const w = width/(end.x-start.x), h = height/(end.y-start.y);
+    const iw = rotated ? h : w, ih = rotated ? w : h;
+    Object.assign(host.picture.style,{width:iw+'px',height:ih+'px',left:w*(.5-start.x)-iw/2+'px',
+      top:h*(.5-start.y)-ih/2+'px',transform:'rotate('+edit.turns*90+'deg)'});
+  }
+  // Split at GIF boundaries only during document edits, never during playback.
+  // Consecutive GIFs share one static run. Fresh ink always lands on the top layer.
+  function paintMotion(entries,region,skip,pending = false) {
+    let count = 0;
+    const next = tag => {
+      let layer = motionLayers.children[count];
+      if (layer?.localName !== tag) {
+        trimMotion(count);
+        layer = document.createElement(tag);
+        motionLayers.append(layer);
+      }
+      count++;
+      return layer;
+    };
+    replayInk(entries,canvasSize,darkPaper,wetInk,layerFor,region,stroke=>{
+      if (skip(stroke)) return true;
+      if (!animatedImage(stroke)) {
+        if (stroke.tool !== 'marker') pending = true;
+        return false;
+      }
+      if (!stroke.opacity) return true;
+      const box = pointBounds(strokeOutline(stroke));
+      if (box.right < region.left || box.bottom < region.top || box.left > region.left+region.width || box.top > region.top+region.height) return true;
+      if (pending) {
+        const below = next('canvas');
+        const context = below.getContext('2d');
+        InkViewport.apply(context,region);
+        context.resetTransform();
+        context.drawImage(inkCanvas,0,0);
+        InkViewport.apply(ink,region);
+        pending = false;
+      }
+      const host = next('div');
+      host.stroke = stroke;
+      positionMotion(host,stroke);
+      return true;
+    });
+    trimMotion(count);
+  }
+
+  function motionPrefix(entries) {
+    // Legacy erasers can cut earlier ink. Keep those pages in a single replay.
+    if (entries.some(item=>item.tool==='erase')) return [];
+    const index = entries.findIndex(item=>item.object);
+    return index >= InkReplayCache.minStrokes ? entries.slice(0,index) : [];
+  }
   function redrawInk(region = measureInkViewport(), navigating = false) {
     retainedInk = null;
     const width = world.clientWidth, height = world.clientHeight;
     if (!width || !height) return;
     canvasSize = { width, height };
     renderTextTags(boardInk.get(inkKey()) || emptyTaggedEntries);
-    if (!region) { stopViewportJob(); rasterKey = null; return; }
+    if (!region) { trimMotion(); stopViewportJob(); rasterKey = null; return; }
     const edit = selectionTransform?.key === inkKey() ? selectionTransform : null;
     const eraser = activeStroke?.eraser;
     const arrowParts = activeStroke?.hold?.arrowParts;
     const replacements = canvasPropertyEdit?.key === inkKey() && canvasPropertyEdit.replacements;
     const entries = applyEraserChanges(transformedHistory(edit || (replacements && canvasPropertyEdit), history()), eraser);
+    const hasMotion = animatedAssets.size && entries.some(animatedImage);
+    if (!hasMotion && !motionLayers.hidden) trimMotion();
+    const staticInk = hasMotion ? motionPrefix(entries) : entries;
     const denseNavigation = navigating && !edit && !activeStroke && !replacements && !inlineTextEdit &&
-      InkViewportRenderer.eligible(entries);
+      InkViewportRenderer.eligible(staticInk);
     if (denseNavigation && windowsInkRendering && viewportRenderer.available && !region.reserved) {
       const nextZoom = window.lecturePages.stepZoom(canvasPage.zoom,1,canvasPage.limits);
       region = InkViewport.reserveZoom(region,nextZoom/canvasPage.zoom);
     }
     const key = inkKey() + ':' + darkPaper + ':' + region.key;
-    if (denseNavigation && !replayCache.match(key,entries) && prepareViewport(key,entries,region)) return;
+    if (denseNavigation && !replayCache.match(key,staticInk) && prepareViewport(key,staticInk,region)) {
+      if (!motionLayers.hidden && !Array.from(motionLayers.children).some(host=>host.stroke && entries.includes(host.stroke))) trimMotion();
+      return;
+    }
     stopViewportJob();
     applyRaster(region);
-    const paint = strokes => replayInk(strokes, canvasSize, darkPaper, wetInk, layerFor, region,
-      stroke => arrowParts?.includes(stroke) || stroke === inlineTextEdit?.item);
-    if (edit || activeStroke || replacements || inlineTextEdit ||
+    const skip = stroke => arrowParts?.includes(stroke) || stroke === inlineTextEdit?.item;
+    const paint = strokes => replayInk(strokes, canvasSize, darkPaper, wetInk, layerFor, region,skip);
+    if (hasMotion) {
+      const cached = staticInk.length && !arrowParts && replayCache.replay(key,staticInk,[ink,highlightInk],paint);
+      paintMotion(cached ? entries.slice(staticInk.length) : entries,region,skip,Boolean(cached));
+    }
+    else if (edit || activeStroke || replacements || inlineTextEdit ||
         !replayCache.replay(key, entries, [ink,highlightInk], paint)) paint(entries);
     if (activeStroke && !eraser) paintStrokePreview(activeStroke);
     else if (tool === 'lasso' && !inlineTextEdit) paintSelection();
@@ -1580,7 +1690,7 @@
     redoButton.disabled = !boardRedo.get(key)?.length;
   }
 
-  function commitBoardEdit(key, entries, selection = [], keepProperties = false) {
+  function commitBoardEdit(key, entries, selection = [], keepProperties = false, movedHost = null) {
     const before = boardInk.get(key) || [];
     const edits = boardEdits.get(key) || [];
     edits.push({ before, after: entries, count: entries.length });
@@ -1590,7 +1700,12 @@
     queueCanvasSave(key);
     if (screen === 'canvas' && key === inkKey()) {
       setBoardSelection(selection, keepProperties);
-      redrawInk();
+      if (movedHost) {
+        movedHost.stroke = selection[0];
+        positionMotion(movedHost,selection[0]);
+        paintSelection();
+        updateHistoryButtons();
+      } else redrawInk();
     }
   }
 
@@ -1647,13 +1762,51 @@
     redrawInk();
   }
 
+  function shapePose(stroke) {
+    const ends = shapeEndpoints(stroke);
+    if (ends) {
+      const [a,b] = ends.map(i => pixels(stroke.points[i]));
+      return {center:boxCenter(pointBounds([a,b])), angle:Math.atan2(b.y-a.y,b.x-a.x)};
+    }
+    return shapeGeometry(stroke);
+  }
+  const orientationDegrees = stroke => {
+    const pose = shapePose(stroke);
+    return rotationDegrees(pose ? pose.angle * 180 / Math.PI : stroke.rotation || 0);
+  };
+  const snapLines = ['x','y'].map(axis => {
+    const line = document.createElement('div');
+    line.className = 'lui-snap-guide guide-' + axis;
+    line.hidden = true;
+    world.append(line);
+    return line;
+  });
+  function alignDrag(edit,view,bypass) {
+    const tolerance = deviceSettings.number('snapPx');
+    if (!tolerance || bypass || !edit.strokes.some(item=>item.object || item.shape)) {
+      snapLines.forEach(line=>line.hidden=true);
+      return;
+    }
+    if (!edit.align) {
+      const own = new Set(edit.strokes);
+      const targets = history().filter(item=>!own.has(item) && (item.object || item.shape));
+      edit.align = window.lectureShapes.alignment(edit.bounds,targets.map(item=>pointBounds(strokeOutline(item))),canvasSize);
+    }
+    const match = edit.align(edit.shift,{x:tolerance*canvasSize.width/view.width,y:tolerance*canvasSize.height/view.height});
+    snapLines[0].hidden = match.x === undefined;
+    snapLines[1].hidden = match.y === undefined;
+    if (!snapLines[0].hidden) snapLines[0].style.left = match.x/canvasSize.width*100 + '%';
+    if (!snapLines[1].hidden) snapLines[1].style.top = match.y/canvasSize.height*100 + '%';
+    world.style.setProperty('--guide-width',canvasSize.width/view.width + 'px');
+  }
+
   function beginSelectionTransform(mode, action) {
     if (!selectedStrokes.length || activeStroke || selectionTransform) return null;
     const bounds = pointBounds(selectedStrokes.flatMap(strokeOutline));
     selectionTransform = {
-      key: inkKey(), mode, action, bounds, center: boxCenter(bounds), strokes: [...selectedStrokes],
+      key: inkKey(), mode, action, bounds, center: (selectedStrokes.length === 1 && shapePose(selectedStrokes[0])?.center) || boxCenter(bounds), strokes: [...selectedStrokes],
       // Lasso selections follow document order. The first member anchors the group's readout.
-      initialAngle: rotationDegrees(selectedStrokes[0].rotation || 0),
+      initialAngle: orientationDegrees(selectedStrokes[0]),
       scale: 1, angle: 0, shift: { x: 0, y: 0 }, frame: null, preview: null, replacements: null,
       moveMasks: action === 'move' ? subsequentErasures(history(), selectedStrokes) : null
     };
@@ -1730,7 +1883,8 @@
       const points = stroke.points.map(pixels);
       if (edit.vertex) {
         const { index, destination } = edit.vertex;
-        return { ...stroke, points: stroke.points.map((point, i) => i === index || index === 0 && i === points.length - 1
+        const {rotation,shapeAxis,...contour} = stroke;
+        return { ...contour, points: stroke.points.map((point, i) => i === index || index === 0 && i === points.length - 1
           ? { ...point, ...normalized(destination), pressure: point.pressure } : point) };
       }
       if (edit.endpoint) {
@@ -1750,8 +1904,8 @@
       // so the next selection (including after reload) can still measure from the original.
       const base = { ...stroke };
       if (erasures.length) base.erasures = erasures;
-      if (edit.angle) base.rotation = rotationDegrees((stroke.rotation || 0) + edit.angle);
-      const axis = edit.reshape?.frame.angle ?? stroke.shapeAxis;
+      if (edit.angle) base.rotation = rotationDegrees(orientationDegrees(stroke) + edit.angle);
+      const axis = edit.reshape?.frame.angle ?? stroke.shapeAxis ?? (edit.angle ? shapeGeometry(stroke)?.angle : undefined);
       if (Number.isFinite(axis)) base.shapeAxis = axis + angle;
       if (stroke.object) {
         const box = pointBounds(points);
@@ -1765,7 +1919,7 @@
         };
       }
       return {
-        ...base, width: edit.reshape ? stroke.width : Math.max(.5, stroke.width * edit.scale),
+        ...base, width: edit.reshape ? stroke.width : Math.max(stroke.tool === 'brush' ? settings.brush.min : .5, stroke.width * edit.scale),
         ...((stroke.tool === 'fountain' || stroke.tool === 'marker') && { angle: (stroke.angle ?? settings[stroke.tool].angle) + edit.angle }),
         points: points.map((point, index) => ({ ...stroke.points[index], ...normalized(transform(point)), pressure: stroke.points[index].pressure }))
       };
@@ -1773,13 +1927,36 @@
     edit.replacements = new Map(edit.strokes.map((stroke, index) => [stroke, edit.preview[index]]));
   }
 
+  function motionHost(edit) {
+    if (edit.strokes.length !== 1 || !animatedImage(edit.strokes[0])) return null;
+    return Array.from(motionLayers.children).find(layer=>layer.stroke===edit.strokes[0]);
+  }
   function showTransformPreview(edit) {
     if (edit.frame !== null) return;
     edit.frame = requestAnimationFrame(() => {
       edit.frame = null;
       if (selectionTransform !== edit) return;
+      const host = motionHost(edit);
+      // Translation needs neither a layout pass nor a new image crop. Keep the
+      // media and selection in their own coordinate spaces until pointer-up.
+      if (host && edit.action === 'move' && edit.viewScale) {
+        if (!edit.dragHost) {
+          edit.dragHost = host;
+          renderSelectionTools();
+          host.style.willChange = selectionFrame.style.willChange = 'transform';
+          edit.startTransform = host.style.transform;
+        }
+        const {x,y} = edit.shift;
+        host.style.transform = 'translate3d('+x+'px,'+y+'px,0) '+edit.startTransform;
+        selectionFrame.style.transform = 'translate3d('+(x*edit.viewScale.x)+'px,'+(y*edit.viewScale.y)+'px,0)';
+        return;
+      }
       updateSelectionTransform(edit);
-      redrawInk();
+      // A GIF-only transform changes no paint order or ink pixels.
+      if (host) {
+        positionMotion(host,edit.preview?.[0] || edit.strokes[0]);
+        renderSelectionFrame();
+      } else redrawInk();
       if (edit.mode === 'handle' && ['resize','rotate'].includes(edit.action)) canvasPage.selection.updateTransform(handleValue(edit));
     });
   }
@@ -1788,6 +1965,12 @@
     const edit = selectionTransform;
     if (!edit) return;
     selectionTransform = null;
+    if (edit.dragHost) {
+      selectionFrame.style.transform = '';
+      edit.dragHost.style.transform = edit.startTransform;
+      edit.dragHost.style.willChange = selectionFrame.style.willChange = '';
+    }
+    snapLines.forEach(line=>line.hidden=true);
     canvasPage.selection.endTransform();
     if (edit.frame !== null) cancelAnimationFrame(edit.frame);
     clearTimeout(edit.holdTimer);
@@ -1798,9 +1981,13 @@
     if (commit && changed) {
       updateSelectionTransform(edit);
       const before = boardInk.get(edit.key) || [];
-      commitBoardEdit(edit.key, transformedHistory(edit, before), edit.preview, true);
+      commitBoardEdit(edit.key, transformedHistory(edit, before), edit.preview, true, motionHost(edit));
       if (edit.action === 'move') live.textContent = 'Selection moved.';
-    } else if (screen === 'canvas') redrawInk();
+    } else if (screen === 'canvas') {
+      const host = motionHost(edit);
+      if (host) { positionMotion(host,edit.strokes[0]); paintSelection(); }
+      else redrawInk();
+    }
   }
 
   function openTransformOptions(action) {
@@ -1837,6 +2024,8 @@
         x: clamp(dx * canvasSize.width / view.width, Math.min(0, -edit.bounds.left), Math.max(0, canvasSize.width - edit.bounds.right)),
         y: clamp(dy * canvasSize.height / view.height, Math.min(0, -edit.bounds.top), Math.max(0, canvasSize.height - edit.bounds.bottom))
       };
+      edit.viewScale = {x:view.width/canvasSize.width,y:view.height/canvasSize.height};
+      alignDrag(edit,view,event.altKey);
       return;
     }
     const point = pixels(readInkPoint(event, view));
@@ -1851,7 +2040,19 @@
       edit.vertex.moved = distance(original, edit.vertex.destination) > 0;
     } else if (edit.reshape) {
       const { frame, start, control, pivot } = edit.reshape;
-      if (frame.uniform) {
+      if (edit.reshape.corner) {
+        const cursor = window.lectureShapes.project(frame,point);
+        const initial = window.lectureShapes.project(frame,start);
+        const anchor = edit.reshape.corner;
+        for (const axis of ['x','y']) {
+          const span = anchor[axis]-pivot[axis];
+          edit.resizeAxes[axis] = span ? clamp(1+(cursor[axis]-initial[axis])/span,min,max) : 1;
+        }
+        if (frame.uniform) {
+          const {x,y} = edit.resizeAxes;
+          edit.resizeAxes.x = edit.resizeAxes.y = Math.abs(x-1)>Math.abs(y-1) ? x : y;
+        }
+      } else if (frame.uniform) {
         edit.scale = clamp(distance(point, frame.center) / Math.max(1, distance(start, frame.center)), min, max);
       } else {
         const movement = window.lectureShapes.project(frame, point);
@@ -1919,7 +2120,7 @@
     status.hidden = !count;
     status.textContent = `${count} selected`;
     find('[data-action="context-copy"]').disabled = !count;
-    find('[data-action="context-paste"]').disabled = !boardClipboard.length;
+    find('[data-action="context-paste"]').disabled = false;
     find('[data-action="context-resize"]').disabled = !count;
     find('[data-action="context-rotate"]').disabled = !count;
     find('[data-action="context-delete"]').hidden = !count;
@@ -1966,19 +2167,57 @@
     boardClipboard = structuredClone(selectedStrokes.map(item => masks.has(item)
       ? { ...item, erasures: [...(item.erasures || []), ...masks.get(item)] } : item));
     setPanel(null);
-    boardStatus(`${boardClipboard.length} copied`);
+    clipboardSize = {...canvasSize};
+    const text = boardClipboard.every(item=>item.object === 'text') ? boardClipboard.map(item=>item.text).join('\n') : undefined;
+    const count = boardClipboard.length;
+    window.lectureClipboard.copy(text,text === undefined ? selectionRaster(boardClipboard,clipboardSize,darkPaper) : null)
+      .then(shared=>boardStatus(count + (shared ? ' copied' : ' copied in Lecture Atlas')));
   }
 
-  function pasteSelection(anchor = contextAnchor) {
-    if (!boardClipboard.length) return;
-    const bounds = pointBounds(boardClipboard.flatMap((stroke) => strokeOutline(stroke).map(normalized)));
-    const x = clamp(anchor.x, .01, Math.max(.01, .99 - bounds.width));
-    const y = clamp(anchor.y, .01, Math.max(.01, .99 - bounds.height));
-    const offsetPoint = (point) => ({ ...point, x: point.x + x - bounds.left, y: point.y + y - bounds.top });
+  function keyboardPasteAnchor() {
+    const items = selectedStrokes.length ? pointBounds(selectedStrokes.flatMap(s => s.points)) : null;
+    return items ? {x:items.left + .02, y:items.top + .02, centered:false} : boardInsertionAnchor();
+  }
+
+  document.addEventListener('paste', event => {
+    if (screen !== 'canvas' || !window.lecturePanels.allows(drawingPage) || inlineTextEdit || activeStroke ||
+        selectionTransform || rulerDrag || canvasPage.navigating || event.defaultPrevented ||
+        event.target.closest?.('input,textarea,[contenteditable]') || !event.clipboardData) return;
+    event.preventDefault();
+    pasteSelection(keyboardPasteAnchor(),window.lectureClipboard.fromEvent(event.clipboardData));
+  });
+
+  async function pasteSelection(anchor = contextAnchor, payload) {
+    const target = {...boardInsertionAnchor(),centered:false,...anchor};
+    const data = payload || await window.lectureClipboard.read();
+    if (screen !== 'canvas' || target.key !== inkKey() || deletedPages.has(target.page)) return;
+    if (data.image) {
+      selectInsertedItem({...target,centered:true});
+      return insertImageFile(data.image,target);
+    }
+    if (data.text?.trim()) {
+      const text = data.text.replace(/\r\n?/g,'\n');
+      if (text.length > richText.limit) return boardStatus('Text exceeds the text box limit of '+richText.limit+' characters.');
+      const format = {...defaultTextFormat,font:normalizeTextFont(systemFont(defaultTextFormat.font)),color:defaultTextFormat.color ?? inkColorFor('pen')};
+      const item = {tool:'pen',object:'text',textBox:true,opacity:100,width:1,...format,text,
+        points:textLayoutPoints(target,textBoxWidth(target),text,format)};
+      selectInsertedItem({...target,centered:true});
+      commitBoardEdit(target.key,[...history(),item],[item]);
+      return boardStatus('Text pasted');
+    }
+    if (!data.local || !boardClipboard.length) return boardStatus(data.unavailable ? 'Allow clipboard access or press Ctrl+V.' : 'Copy an image or text first.');
+    const source = point => ({x:point.x*clipboardSize.width,y:point.y*clipboardSize.height});
+    const bounds = pointBounds(boardClipboard.flatMap(stroke=>stroke.points.map(source)));
+    const scale = Math.min(1,.96*canvasSize.width/bounds.width,.96*canvasSize.height/bounds.height);
+    const [origin] = itemBox(target,bounds.width*scale,bounds.height*scale);
+    const offsetPoint = point => ({...point,x:origin.x+(source(point).x-bounds.left)*scale/canvasSize.width,
+      y:origin.y+(source(point).y-bounds.top)*scale/canvasSize.height});
+    selectInsertedItem({...target,centered:true});
     const pasted = boardClipboard.map((stroke) => ({
-      ...stroke,
+      ...stroke, width:stroke.width*scale,
+      ...(stroke.fontSize && {fontSize:stroke.fontSize*scale}),
       points: stroke.points.map(offsetPoint),
-      ...(stroke.erasures && { erasures: stroke.erasures.map((mask) => ({ ...mask, points: mask.points.map(offsetPoint) })) })
+      ...(stroke.erasures && { erasures: stroke.erasures.map((mask) => ({ ...mask, width:mask.width*scale, points: mask.points.map(offsetPoint) })) })
     }));
     commitBoardEdit(inkKey(), [...history(), ...pasted], pasted);
     boardStatus(`${pasted.length} pasted`);
@@ -2025,7 +2264,7 @@
     for (const stroke of inkStrokes) {
       const shape = recognizeShape(stroke);
       if (shape) matches.set(stroke, {
-        ...stroke, shape: shape.kind, points: shape.points.map(normalized), recognize: true
+        ...stroke, rotation:undefined, shapeAxis:undefined, shape: shape.kind, points: shape.points.map(normalized), recognize: true
       });
     }
     if (!matches.size) return boardStatus('× No shape matched');
@@ -2817,6 +3056,8 @@
       || JSON.stringify(format.boldRanges || []) !== JSON.stringify(item.boldRanges || []);
   }
 
+  const textBoxWidth = target => Math.min(360, (target.visibleWidth || canvasSize.width) * .86);
+
   function textLayoutPoints(anchor, width, text, format) {
     const availableWidth = Math.min(width, canvasSize.width * .96);
     const lines = wrapCanvasText(text, format.fontSize, format, Math.max(1, availableWidth - 14));
@@ -2935,7 +3176,7 @@
   function openInlineText(target, item) {
     if (!target || target.key !== inkKey()) return;
     const box = item && pointBounds(item.points.map(pixels));
-    const width = box ? box.width : Math.min(360, (target.visibleWidth || canvasSize.width) * .86);
+    const width = box ? box.width : textBoxWidth(target);
     if (item) setBoardSelection([item]);
     const format = item ? textFormatOf(item) : { ...defaultTextFormat, font:normalizeTextFont(systemFont(defaultTextFormat.font)) };
     inlineTextEdit = {
@@ -2985,6 +3226,11 @@
     if (!inkSelectionTools.hidden) positionCanvasTools(inkSelectionTools, selectionFrame, 40);
   }
 
+  const equationAlignment = inlineTextTools.querySelector('[aria-label="Text alignment"]').cloneNode(true);
+  equationAlignment.setAttribute('aria-label','Equation alignment');
+  equationAlignment.hidden = true;
+  inkSelectionTools.querySelector('.lui-property-commands').before(equationAlignment);
+
   function renderSelectionTools() {
     const available = !selectionFrame.hidden && !selectionFrame.hasAttribute('data-outside') && !selectionTransform && !openPanel;
     find('[data-action="board-arrange"]').hidden = !available || Boolean(inlineTextEdit);
@@ -3002,6 +3248,12 @@
     inkSelectionTools.hidden = Boolean(format || !selectionPropertiesOpen || !inkItems.length);
     if (!inkSelectionTools.hidden) {
       const stroke = inkItems.find(erasableInk);
+      const fineBrush = inkItems.some(item => item.tool === 'brush');
+      inkPropertyInputs.width.min = fineBrush ? settings.brush.min : .5;
+      inkPropertyInputs.width.step = fineBrush ? settings.brush.step : .5;
+      const equation = inkItems.length === 1 && inkItems[0].object === 'equation' && inkItems[0];
+      equationAlignment.hidden = !equation;
+      if (equation) renderTextFormatButtons(equationAlignment, textFormatOf(equation));
       find('.lui-edit-ink-width-field').hidden = !stroke;
       if (canvasPropertyEdit?.input !== inkPropertyInputs.color) inkPropertyInputs.color.value = paletteColor(inkItems[0].color);
       if (!editingPropertyInput(inkPropertyInputs.width)) inkPropertyInputs.width.value = stroke?.width ?? '';
@@ -3185,12 +3437,17 @@
       x: (beside ? frame.right + gap : frame.left) / size.width,
       y: (beside ? frame.top : frame.bottom + gap) / size.height };
     setPanel(null);
-    await waitForCanvasMedia(items, dark);
+    const raster = await selectionRaster(items,size,dark,masks).catch(()=>null);
     if (deletedPages.has(target.page)) return;
-    if (items.some(item => item.object === 'image' && !boardImages.get(item.asset)?.image)) {
-      if (screen === 'canvas' && target.key === inkKey()) boardStatus('Couldn’t create image. A selected image is unavailable.');
-      return;
-    }
+    if (!raster) return boardStatus('Couldn’t create image. A selected image is unavailable.');
+    putImageOnBoard(target, storeBoardRaster(raster), imageBox.width, imageBox.height);
+    if (screen === 'canvas' && target.key === inkKey()) boardStatus('Editable image created');
+  }
+
+  async function selectionRaster(items,size,dark,masks = new Map()) {
+    const frame = pointBounds(items.flatMap(strokeOutline));
+    await waitForCanvasMedia(items,dark);
+    if (items.some(item => item.object === 'image' && !boardImages.get(item.asset)?.image)) throw new Error('Missing image');
     const margin = items.reduce((pad, item) => Math.max(pad, item.width), 5);
     const width = Math.max(2, frame.width + 2 * margin);
     const height = Math.max(2, frame.height + 2 * margin);
@@ -3220,8 +3477,7 @@
       paintStroke(item, isolatedInk, cuts, size, dark);
       mergeWetInk(item, context, isolatedInk, size);
     }
-    putImageOnBoard(target, storeBoardRaster(raster), imageBox.width, imageBox.height);
-    if (screen === 'canvas' && target.key === inkKey()) boardStatus('Editable image created');
+    return raster;
   }
 
   const imageViews = new WeakMap();
@@ -3235,15 +3491,19 @@
   editLayout.style.setProperty('--warp-span', String(1 + 2 * imageAdjust.overscan));
 
   function displayImage(item) {
-    const original = boardImages.get(item.asset)?.image;
+    const media = boardImages.get(item.asset);
+    if (media && !media.image) void media.ready;
+    const original = media?.image;
     if (!original || !item.imageAdjustment) return original;
     const edit = item.imageAdjustment;
     if (!imageViews.has(edit)) imageViews.set(edit, imageAdjust.render(original, edit));
     return imageViews.get(edit);
   }
 
-  function openImageEditor(item) {
+  async function openImageEditor(item) {
     const media = boardImages.get(item.asset);
+    if (media && !media.image) await media.ready;
+    if (screen !== 'canvas' || !selectedStrokes.includes(item)) return;
     if (!media?.image) return boardStatus('Image unavailable');
     const adjustment = imageAdjust.draft(item.imageAdjustment);
     imageEdit = { item, media, key: inkKey(), adjustment, mode: imageAdjust.identity(adjustment.warp) ? 'crop' : 'perspective' };
@@ -3365,7 +3625,14 @@
     boardStatus('Image updated');
   }
 
-  async function readGalleryImage(file) {
+  async function readGalleryImage(file, animate = false) {
+    if (animate && (file.type === 'image/gif' || (!file.type && /\.gif$/i.test(file.name)))) {
+      const media = await motion.importGif(file);
+      const asset = 'gif-' + crypto.randomUUID();
+      boardImages.set(asset,media);
+      animatedAssets.add(asset);
+      return {asset,width:media.image.width,height:media.image.height};
+    }
     if (file.type && !/^image\/(?:png|jpeg|webp|gif|avif|bmp|heic|heif)$/.test(file.type)) throw new Error('Unsupported image');
     const image = await createImageBitmap(file);
     const width = image.width;
@@ -3426,7 +3693,7 @@
 
   async function insertImageFile(file, target) {
     let imported;
-    try { imported = await readGalleryImage(file); }
+    try { imported = await readGalleryImage(file,true); }
     catch { return boardStatus('Choose a PNG, JPEG, WebP, GIF, or AVIF image.'); }
     putImageOnBoard(target, imported.asset, imageBox.width, imageBox.height);
     if (target.key === inkKey() && screen === 'canvas') boardStatus('Image placed');
@@ -4082,7 +4349,7 @@
   function renderToolProperties() {
     const active = settings[tool];
     const slider = (key, label, min, max, unit) =>
-      `<div class="lui-config-field"><label for="lui-tool-${key}">${label}</label><output for="lui-tool-${key}">${active[key]}${unit}</output><input id="lui-tool-${key}" type="range" min="${min}" max="${max}" value="${active[key]}" data-tool-setting="${key}" data-unit="${unit}"></div>`;
+      `<div class="lui-config-field"><label for="lui-tool-${key}">${label}</label><output for="lui-tool-${key}">${active[key]}${unit}</output><input id="lui-tool-${key}" type="range" min="${min}" max="${max}" step="${key === 'width' ? active.step || 1 : 1}" value="${active[key]}" data-tool-setting="${key}" data-unit="${unit}"></div>`;
     const select = (key, label, values) =>
       `<div class="lui-config-field"><label for="lui-tool-${key}">${label}</label><select id="lui-tool-${key}" data-tool-setting="${key}">${values.map(([id, name]) =>
         `<option value="${id}" ${id === active[key] ? 'selected' : ''}>${name}</option>`).join('')}</select></div>`;
@@ -4611,7 +4878,12 @@
       const frame = shapeGeometry(stroke);
       if (frame) {
         edit.reshape = { frame, start:point, control, pivot:frame.ellipse ? {x:0,y:0} : frame.low };
-        if (!frame.uniform) edit.resizeAxes = { x:1, y:1 };
+        if (control.startsWith('corner-')) {
+          const index = Number(control.slice('corner-'.length));
+          edit.reshape.corner = window.lectureShapes.project(frame,pixels(stroke.points[index]));
+          edit.reshape.pivot = window.lectureShapes.project(frame,pixels(stroke.points[(index+2)%4]));
+        }
+        if (!frame.uniform || edit.reshape.corner) edit.resizeAxes = { x:1, y:1 };
       }
     }
     handle.setPointerCapture(event.pointerId);
@@ -4763,6 +5035,7 @@
     canvasPage.resetInput();
     hideRecognitionHold();
     screen = next;
+    if (next !== 'canvas' && !motionLayers.hidden) { trimMotion(); retainedInk = null; }
     setPanel(null);
     if (next === 'canvas') renderBoard(undefined, true);
     if (next === 'canvas') live.textContent = deck.document.name;
@@ -4920,9 +5193,15 @@
 
   function restoreBoardImages(media) {
     for (const item of Array.isArray(media) ? media : []) {
-      if (!Array.isArray(item) || typeof item[0] !== 'string' || typeof item[1] !== 'string' || !/^data:image\/(?:webp|png|jpeg);base64,/.test(item[1])) continue;
+      if (!Array.isArray(item) || typeof item[0] !== 'string' || typeof item[1] !== 'string' || !/^data:image\/(?:webp|png|jpeg|gif);base64,/.test(item[1])) continue;
       const [id, data] = item;
       if (boardImages.has(id)) continue;
+      if (motion.isGif(data)) {
+        animatedAssets.add(id);
+        try { boardImages.set(id,motion.lazy(data,()=>pageStack.invalidate())); }
+        catch { animatedAssets.delete(id); }
+        continue;
+      }
       const image = new Image();
       // Retain the bytes even when the user saves before image decoding finishes.
       const ready = new Promise(resolve => { image.addEventListener('load', resolve, { once: true }); image.addEventListener('error', resolve, { once: true }); });
@@ -5462,7 +5741,7 @@
     renderSelectionFrame();
   }
 
-  window.lectureStylus.bind(drawingPage, 'canvas', action => {
+  window.lectureStylus.bind(drawingPage, 'canvas', (action,event) => {
     if (action === 'hoverChanged') return renderInkCursor();
     if (action === 'delete') {
       if (!selectedStrokes.length || inlineTextEdit || rulerDrag) return false;
@@ -5474,10 +5753,10 @@
     if (activeStroke || inlineTextEdit || selectionTransform || rulerDrag || canvasPage.navigating) return false;
     if (action === 'copy') return copySelection();
     if (action === 'paste') {
-      if (!boardClipboard.length) return false;
-      const items = selectedStrokes.length ? pointBounds(selectedStrokes.flatMap(s => s.points)) : null;
-      const anchor = items ? {x:items.left + .02, y:items.top + .02} : boardInsertionAnchor();
-      pasteSelection(anchor);
+      // Standard browser paste events include files even when async read permission is denied.
+      if (!window.lectureClipboard.preferRead && event?.isTrusted && (event.ctrlKey || event.metaKey) &&
+          event.code === 'KeyV') return false;
+      pasteSelection(keyboardPasteAnchor());
       setPanel(null);
       return;
     }
@@ -5500,7 +5779,8 @@
     if (action !== 'slideUp' && action !== 'slideDown') return;
     const brush = settings[id];
     if (!brush.max) return;
-    const width = clamp(brush.width + (action === 'slideUp' ? 1 : -1), brush.min, brush.max);
+    const step = brush.step && (brush.width < 1 || (brush.width === 1 && action === 'slideDown')) ? brush.step : 1;
+    const width = clamp(Number((brush.width + (action === 'slideUp' ? step : -step)).toFixed(1)), brush.min, brush.max);
     if (width === brush.width) return;
     brush.width = width;
     renderInkCursor();
@@ -5546,6 +5826,16 @@
       const item = inlineTextEdit?.item || selectedTextBox();
       finishInlineText(false);
       if (item) deleteCanvasItems([item]);
+      return;
+    }
+    if (textAlign && equationAlignment.contains(button)) {
+      const [item] = selectedStrokes;
+      if (item?.object === 'equation') {
+        const box = pointBounds(item.points.map(pixels));
+        const width = Math.max(box.width, textBoxWidth(boardInsertionAnchor()));
+        const points = width > box.width ? itemBox({ ...normalized(boxCenter(box)), centered:true },width,box.height) : item.points;
+        replaceCanvasItems(inkKey(),new Map([[item,{ ...item, points, alignment:textAlign }]]));
+      }
       return;
     }
     if (textStyle || textAlign) {
@@ -6040,9 +6330,11 @@
     layerContext.scale(thumbnail.width / width, thumbnail.height / height);
     const previewWidth = Math.max(width,height) / previewHairlineRatio;
     let pending = entries;
-    if (windowsInkRendering && !fullPage && InkViewportRenderer.eligible(entries)) {
+    const prefix = !fullPage && animatedAssets.size && entries.some(animatedImage) && !entries.some(s=>s.tool==='marker')
+      ? motionPrefix(entries) : entries;
+    if (windowsInkRendering && !fullPage && InkViewportRenderer.eligible(prefix)) {
       const colors = Object.fromEntries(Object.keys(palette).map(name => [name,paletteColor(name,dark)]));
-      if (await InkViewportRenderer.drawPreview(ctx,entries,size,colors,previewWidth).catch(() => false)) pending = [];
+      if (await InkViewportRenderer.drawPreview(ctx,prefix,size,colors,previewWidth).catch(() => false)) pending = entries.slice(prefix.length);
     }
     const cuts = subsequentErasures(pending, pending, size);
     const ordered = [...pending.filter(s => s.tool === 'marker'), ...pending.filter(s => s.tool !== 'marker')];
@@ -6078,12 +6370,7 @@
       value => value ? resolve(value) : reject(new Error('Canvas preview encoding failed')),
       photo && !fullPage ? 'image/webp' : 'image/png', .95));
     if (fullPage) return blob;
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
+    return motion.dataURL(blob);
   }
   async function decodePreviewInk(encoded) {
     const batch = window.lectureSnapshotBlocks.runSize;

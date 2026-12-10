@@ -77,10 +77,13 @@ async function replay({frames, batch, burst}) {
     const strokes = dense ? Number(process.env.JITTER_INK_COUNT || 5000) : 1000;
     const burst = dense ? 4 : 0, frames = dense ? Number(process.env.JITTER_LINES_PER_TOOL || 120)*burst : 240, batch = 8;
     if (![frames,strokes].every(n=>Number.isSafeInteger(n) && n>0)) throw Error('Expected positive stroke counts');
+    const gifs = process.env.JITTER_GIFS === '1' ? 8 : 0;
     await page.evaluate(seed,{pdf,strokes,points:64,dense});
+    if (gifs) await require('./gif-fixture.cjs').addGifs(page,gifs);
     await page.reload();
     await page.locator('[data-item-id="jitter-book/2"] .lc-doc-open').click();
     if (dense) await page.locator('.lui-ink[data-replaying]').waitFor({state:'detached',timeout:90000});
+    if (gifs) await page.waitForFunction(n=>document.querySelectorAll('.lui-motion-layers img[src]').length===n,gifs);
     await page.waitForTimeout(1500);
     if (dense) await page.evaluate(()=>{
       window.saveStarts = [];
@@ -113,16 +116,16 @@ async function replay({frames, batch, burst}) {
       const state = await window.lectureCanvasStorage.read();
       const saved = state?.ink.find(([id])=>id==='jitter-book/2')?.[1]?.slice(strokes);
       return saved?.length===tools.length && saved.every((s,i)=>s.tool===tools[i] && s.points.length===points*3);
-    },{strokes,tools:Object.keys(results).flatMap(tool=>Array(burst ? frames/burst : 1).fill(tool)),points:(burst || frames)*batch+1},{timeout:15000,polling:250});
+    },{strokes:strokes+gifs,tools:Object.keys(results).flatMap(tool=>Array(burst ? frames/burst : 1).fill(tool)),points:(burst || frames)*batch+1},{timeout:15000,polling:250});
     if (dense) {
       await page.reload();
       await page.evaluate(async expected=>{
         await lectureCanvas.ready;
         const {ink} = await lectureCanvas.exportBundle({id:'jitter-book/2'});
         if (ink[0].length !== expected) throw Error('Incomplete ink after reload');
-      },strokes+Object.keys(results).length*frames/burst);
+      },strokes+gifs+Object.keys(results).length*frames/burst);
     }
     if (errors.length) throw Error(errors.join('\n'));
-    fs.writeFileSync(process.env.JITTER_OUT || 'build/long-ink.json',JSON.stringify({frames,batch,burst,strokes,serial,results,metrics}));
+    fs.writeFileSync(process.env.JITTER_OUT || 'build/long-ink.json',JSON.stringify({frames,batch,burst,strokes,gifs,serial,results,metrics}));
   } finally { await browser?.close(); await device?.close(); server.close(); }
 })().catch(e=>{console.error(e); process.exitCode=1;});

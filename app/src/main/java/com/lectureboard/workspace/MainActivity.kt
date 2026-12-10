@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private lateinit var browser: WebView
     private val stylus by lazy { StylusInput(this) }
+    private val canvasClipboard by lazy { CanvasClipboard(this) }
     private val documentOutput = DocumentOutput(this)
     private var hasArchive = false
     private var selectedFiles: ValueCallback<Array<Uri>>? = null
@@ -76,7 +77,7 @@ class MainActivity : ComponentActivity() {
             settings.useWideViewPort = true
             isHorizontalScrollBarEnabled = false
             isVerticalScrollBarEnabled = false
-            webViewClient = LectureAssetClient(assets, { view -> stylus.connect(view); documentOutput.connect(view) }) {
+            webViewClient = LectureAssetClient(assets, { view -> stylus.connect(view); documentOutput.connect(view); canvasClipboard.connect(view) }) {
                 if (hasArchive) startActivity(Intent(this@MainActivity, ArchiveActivity::class.java))
             }
             webChromeClient = inputClient()
@@ -213,6 +214,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        canvasClipboard.close()
         documentOutput.close()
         stylus.disconnect()
         pendingLink?.destroy()

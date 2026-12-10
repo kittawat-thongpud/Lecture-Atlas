@@ -39,3 +39,9 @@ Run `node tests/jitter/long-ink.cjs` with the same optional `JITTER_WEB_ROOT`, `
 ### Accumulated handwriting
 
 Set `JITTER_ACCUMULATE=1` with the continuous replay command for a page with 5,000 existing strokes and 120 additional strokes per tool. Override counts via `JITTER_INK_COUNT` and `JITTER_LINES_PER_TOOL`. The test waits for viewport replay to finish, then includes every drawing frame and two inter-stroke frames. It records main-thread long tasks and completed storage writes, checks all appended tools and sample counts, and verifies the page length after a reload. Storage timings start at the write call, excluding serialization. This is a steady-state drawing test. Use the separate cold stress run to measure open and zoom latency.
+
+### Animated media
+
+Run `node tests/jitter/gif.cjs` in the same isolated environment. The test uses a looping 320 × 192 two-frame GIF. It measures 240 animation frames per phase, including three separate drag and release cycles over 5,000 strokes, then opens a Board with eight visible GIFs and 40 outside the viewport. The test checks that only visible GIFs retain an image source and that all sources are detached in Library. The release measurement runs from just before pointer-up to the following animation frame. `JITTER_ANDROID_SERIAL` and `JITTER_OUT` work as above. Results measure rendering cadence rather than physical stylus latency.
+
+Combine JITTER_GIFS=1 and JITTER_ACCUMULATE=1 with long-ink.cjs to replay all five tools over 5,000 strokes and eight active GIFs, then verify the 600 added strokes after reload.

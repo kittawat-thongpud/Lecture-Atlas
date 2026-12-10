@@ -55,7 +55,7 @@
     if (!editor || event.isComposing) return;
     const action = window.lectureShortcuts.editorKey(editor.kind, event);
     if (action && event.repeat && !['slideUp', 'slideDown'].includes(action)) { event.preventDefault(); return; }
-    if (action && editor.handle(action) !== false) event.preventDefault();
+    if (action && editor.handle(action,event) !== false) event.preventDefault();
   });
   window.addEventListener('message', event => {
     // The Android host transfers a private port directly to the top-level local page.

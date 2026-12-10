@@ -5,6 +5,8 @@
   const nodeHeight = 136;
   const gap = 24;
   const reference = window.lectureBoardReference;
+  const motion = window.lectureMotion;
+  const linkedNodes = record => record.nodes.filter(node=>node.kind !== 'gif');
   const cardChrome = { horizontal: 22, vertical: 59, pageGap: 8 };
   const preferences = window.lectureDeviceSettings;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -68,7 +70,7 @@
   let indexed = false;
   const nodeSource = node => ({kind: node.kind, id: node.ref});
   function indexReferences(record) {
-    const next = new Set(record.nodes.map(node => key(nodeSource(node))));
+    const next = new Set(linkedNodes(record).map(node => key(nodeSource(node))));
     for (const source of boardLinks.get(record.id) || []) {
       if (!next.has(source)) {
         const dependents = sourceLinks.get(source);
@@ -86,7 +88,7 @@
     if (!e.key || e.key.startsWith(prefix)) { indexed = false; sourceLinks.clear(); boardLinks.clear(); }
   });
   function sourcesOf(record) {
-    return documents.resolveReferences(record.nodes.map(nodeSource));
+    return documents.resolveReferences(linkedNodes(record).map(nodeSource));
   }
   function queuePreview(id) {
     previews.schedule(prefix + id, async current => {
@@ -126,7 +128,7 @@
   }
   function catalog() {
     return savedBoards().map(record => ({
-      id: record.id, kind: 'map', title: record.title, tags: record.tags || [], createdAt: record.createdAt, previewRevision:record.previewRevision, backlinkNodes:() => record.nodes,
+      id: record.id, kind: 'map', title: record.title, tags: record.tags || [], createdAt: record.createdAt, previewRevision:record.previewRevision, backlinkNodes:() => linkedNodes(record),
       preview: async docs => {
         await previews.jobs.flush(prefix + record.id);
         const markup = await savedThumbnail(record, docs);
@@ -190,14 +192,14 @@
     card.style.setProperty('--lb-scale', scale);
   }
   async function prepareReferences(record, docs) {
-    await Promise.all([...new Set(record.nodes.map(node => sourceOf(node, docs)))].map(doc => reference.prepare(doc)));
+    await Promise.all([...new Set(linkedNodes(record).map(node => sourceOf(node, docs)))].map(doc => reference.prepare(doc)));
   }
   function referenceCard(node, doc, interactive) {
     const card = el(interactive ? 'button' : 'div', 'lb-node');
     const title = doc?.title || node.title || 'Untitled';
     applySize(card, node, doc);
     const head = el('span', 'lb-node-head');
-    head.append(art(node.kind), el('strong', '', title));
+    head.append(node.kind === 'gif' ? window.lectureUI.art('gallery',true) : art(node.kind), el('strong', '', title));
     const body = el('span', 'lb-preview', doc ? kindName(node.kind) : 'Source unavailable');
     body.dataset.source = key({ kind: node.kind, id: node.ref });
     if (doc && reference.supports(node.kind)) {
@@ -334,7 +336,8 @@
       const { card, body } = referenceCard(node, doc, false);
       frame.append(card);
       svg.append(frame);
-      if (doc) resources.push(paintCard(body, doc, node, svg.viewBox.baseVal));
+      if (node.kind === 'gif') resources.push(stillGif(body,node));
+      else if (doc) resources.push(paintCard(body, doc, node, svg.viewBox.baseVal));
     }
     await Promise.all(resources);
     return svg;
@@ -465,6 +468,7 @@
     message.setAttribute('role', 'status');
     shell.append(head, properties, message, viewport);
     page.replaceChildren(shell);
+    motion.refresh();
     camera.zoomBar = window.lectureUI.zoomControls(camera.zoom, (value, reset) => camera.setZoom(value, reset), () => camera.zoom, camera);
     shell.append(camera.zoomBar);
     sizeObserver = new ResizeObserver(sizeWorld);
@@ -504,7 +508,7 @@
     const card = !connecting && selectedCard();
     if (!card) return camera.selection.hide();
     const node = board.nodes.find(item => item.id === selected);
-    camera.selection.show(card.getBoundingClientRect(), { rotatable: reference.supports(node.kind) && !!sourceOf(node), footers: [camera.zoomBar] });
+    camera.selection.show(card.getBoundingClientRect(), { rotatable: node.kind === 'gif' || reference.supports(node.kind) && !!sourceOf(node), footers: [camera.zoomBar] });
   }
   function select(id) {
     if (id !== selected) camera.selection.endTransform();
@@ -541,7 +545,7 @@
         camera.selection.updateTransform(resizeValue(node, initial));
         store();
       }
-      tools.append(openSource);
+      if (node.kind !== 'gif') tools.append(openSource);
       if (src && reference.supports(node.kind)) {
         tools.append(button('Display', 'lui-quiet', () => configureReference(node)));
         const display = reference.settings(node, src);
@@ -614,6 +618,38 @@
     select(id);
   }
 
+  function addNode(doc,size) {
+    const id = crypto.randomUUID();
+    const visible = viewport.getBoundingClientRect(), bounds = world.getBoundingClientRect();
+    const factor = camera.zoom;
+    let x = Math.max(0, Math.round((visible.left - bounds.left) / factor)) + gap;
+    let y = Math.max(0, Math.round((visible.top - bounds.top) / factor)) + gap;
+    const firstX = x;
+    while (board.nodes.some(node => {
+      const bounds = boundsOf(node);
+      return x < bounds.right && x + size.width > bounds.left && y < bounds.bottom && y + size.height > bounds.top;
+    })) {
+      x += size.width + gap;
+      if (x + size.width > (visible.right - bounds.left) / factor) { x = firstX; y += size.height + gap; }
+    }
+    if (doc.kind !== 'gif') sources.set(key(doc), doc);
+    board.nodes.push({ id, kind: doc.kind, ref: doc.id, title: doc.title, x, y, ...size });
+    selected = id;
+    connecting = null;
+    store();
+    renderNodes();
+    const added = world.querySelector('[data-id="' + id + '"]').getBoundingClientRect();
+    camera.panBy(Math.min(0, visible.right - added.right), Math.min(0, visible.bottom - added.bottom));
+  }
+
+  async function stillGif(body,node) {
+    try {
+      const image = new Image();
+      image.src = await motion.boardPoster(node.ref);
+      body.replaceChildren(image);
+    } catch { body.textContent = 'GIF unavailable'; }
+  }
+
   function chooseSource() {
     const dialog = el('dialog', 'lui-dialog lb-picker');
     const head = el('div', 'lb-picker-head');
@@ -649,27 +685,7 @@
           } catch { /* An unavailable preview can still be opened from its card. */ }
           if (!dialog.open || generation !== ticket) return;
           dialog.close();
-          const id = crypto.randomUUID();
-          const visible = viewport.getBoundingClientRect(), bounds = world.getBoundingClientRect();
-          const factor = camera.zoom;
-          let x = Math.max(0, Math.round((visible.left - bounds.left) / factor)) + gap;
-          let y = Math.max(0, Math.round((visible.top - bounds.top) / factor)) + gap;
-          const firstX = x;
-          while (board.nodes.some(node => {
-            const bounds = boundsOf(node);
-            return x < bounds.right && x + size.width > bounds.left && y < bounds.bottom && y + size.height > bounds.top;
-          })) {
-            x += size.width + gap;
-            if (x + size.width > (visible.right - bounds.left) / factor) { x = firstX; y += size.height + gap; }
-          }
-          sources.set(key(doc), doc);
-          board.nodes.push({ id, kind: doc.kind, ref: doc.id, title: doc.title, x, y, ...size });
-          selected = id;
-          connecting = null;
-          store();
-          renderNodes();
-          const added = world.querySelector('[data-id="' + id + '"]').getBoundingClientRect();
-          camera.panBy(Math.min(0, visible.right - added.right), Math.min(0, visible.bottom - added.bottom));
+          addNode(doc,size);
         });
         const label = el('span', 'lm-row-content');
         label.append(el('strong', '', doc.title || 'Untitled'), el('small', '', [kindName(doc.kind), ...doc.tags.map(t => '#' + t)].join(' · ')));
@@ -679,7 +695,41 @@
       if (!matches.length) rows.append(el('p', 'lm-no-results', query.value ? 'No matching documents' : 'Create a document in Library to add it here.'));
     }
     query.addEventListener('input', filter);
-    dialog.append(head, query, rows);
+    const picker = el('input');
+    picker.type = 'file';
+    picker.accept = 'image/gif,.gif';
+    picker.hidden = true;
+    const addGif = button('Insert GIF from device','lm-row lb-add-gif',()=>picker.click());
+    addGif.prepend(window.lectureUI.art('gallery',true));
+    const error = el('span','lm-status');
+    error.setAttribute('role','status');
+    picker.onchange = async () => {
+      const file = picker.files[0];
+      if (!file || dialog.dataset.adding) return;
+      dialog.dataset.adding = 'true';
+      addGif.disabled = true;
+      try {
+        const {data,image} = await motion.importGif(file);
+        const ratio = image.width/image.height;
+        const id = 'gif-' + crypto.randomUUID();
+        try {
+          if (!dialog.open || generation !== ticket) return;
+          await motion.saveBoardGif(id,data,image);
+        } finally { image.close(); }
+        if (!dialog.open || generation !== ticket) return;
+        dialog.close();
+        const height = cardChrome.vertical + (nodeWidth-cardChrome.horizontal)/ratio;
+        addNode({kind:'gif',id,title:file.name},{width:nodeWidth,height:Math.min(height,viewport.clientHeight)});
+      } catch {
+        error.textContent = 'Couldn’t insert this GIF. Check the file and device storage.';
+        delete dialog.dataset.adding;
+        addGif.disabled = false;
+        picker.value = '';
+      }
+    };
+    const upload = el('div','lb-gif-upload');
+    upload.append(picker,addGif,error);
+    dialog.append(head, query, upload, rows);
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     page.append(dialog);
     window.lecturePanels.showDialog(dialog);
@@ -740,11 +790,15 @@
     const { card, body } = referenceCard(node, doc, true);
     card.style.zIndex = String(index + 1);
     if (previous) {
-      for (const target of previous.querySelectorAll('.lb-preview, .lb-ref-page')) observer.unobserve(target);
+      for (const target of previous.querySelectorAll('.lb-preview, .lb-ref-page')) {
+        observer.unobserve(target);
+        motion.detach(target);
+      }
       previous.replaceWith(card);
     } else world.append(card);
     place(card, node);
-    if (body.classList.contains('lb-page-strip')) {
+    if (node.kind === 'gif') motion.attach(body,()=>motion.boardBlob(node.ref));
+    else if (body.classList.contains('lb-page-strip')) {
       for (const slot of body.children) observer.observe(slot);
     } else observer.observe(body);
   }
@@ -760,6 +814,7 @@
     lines.classList.add('lb-links');
     lines.setAttribute('aria-hidden','true');
     world.replaceChildren(sheet, lines);
+    motion.refresh();
     world.style.setProperty('--lb-node-width', nodeWidth + 'px');
     world.style.setProperty('--lb-node-height', nodeHeight + 'px');
     for (const [index,node] of board.nodes.entries()) mountCard(node,null,index);
@@ -937,7 +992,7 @@
     redraw();
     if (board.nodes.length) box.append(action('Start presentation',() => {box.close();presenting=ordered()[0].id;showSlide();}));
   }
-  function stopPresentation() { presenting=null;page.querySelector('.atlas-stage')?.remove(); }
+  function stopPresentation() { presenting=null;page.querySelector('.atlas-stage')?.remove(); motion.refresh(); }
   function showSlide() {
     page.querySelector('.atlas-stage')?.remove();
     const list=ordered(), index=list.findIndex(n => n.id === presenting), node=list[index];
@@ -956,7 +1011,9 @@
       e.preventDefault();e.stopPropagation();
       if(e.key==='Escape') stopPresentation(); else change(e.key==='ArrowLeft'?-1:1);
     };
-    if (doc) {
+    motion.refresh();
+    if (node.kind === 'gif') motion.attach(frame,()=>motion.boardBlob(node.ref));
+    else if (doc) {
       const draw = reference.supports(node.kind) ? reference.paint(frame,doc,reference.settings(node,doc).page) : preview(frame,doc);
       draw.catch(() => {frame.textContent='Preview unavailable';});
     }
@@ -981,9 +1038,14 @@
     async exportBundle(doc) {
       const data=savedBoards().find(b => b.id===doc.id);
       const asset=data?.appearance?.background?.asset;
-      return {data,background:asset ? await window.lectureCanvasStorage.readPageImage(asset) : null};
+      const ids = new Set(data.nodes.filter(node=>node.kind==='gif').map(node=>node.ref));
+      const gifs = await Promise.all([...ids].map(async id=>[id,await window.lectureCanvasStorage.readPageImage(id)]));
+      return {data,gifs,background:asset ? await window.lectureCanvasStorage.readPageImage(asset) : null};
     },
-    async importBundle({id,title,data,background}) {
+    async importBundle({id,title,data,background,gifs=[]}) {
+      for (const [ref,bytes] of gifs) {
+        if (motion.isGif(bytes) && /^gif-[a-f0-9-]+$/.test(ref)) await motion.saveBoardGif(ref,bytes);
+      }
       if (background && data.appearance?.background?.asset) await window.lectureCanvasStorage.writePageImage(data.appearance.background.asset,background);
       const record={...data,id,title}; localStorage.setItem(prefix+id,JSON.stringify(record));
       indexReferences(record);queuePreview(id);documents.saved({id,kind:'map'});

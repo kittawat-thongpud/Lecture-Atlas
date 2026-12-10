@@ -44,6 +44,12 @@ internal sealed class WorkspaceWindow : Form
             var web = browser.CoreWebView2;
             web.SetVirtualHostNameToFolderMapping("lecture.local", assets, CoreWebView2HostResourceAccessKind.Deny);
             web.Settings.IsStatusBarEnabled = false;
+            web.PermissionRequested += (sender, e) =>
+            {
+                if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead &&
+                    new Uri(e.Uri).GetLeftPart(UriPartial.Authority) == AppOrigin && e.IsUserInitiated)
+                    e.State = CoreWebView2PermissionState.Allow;
+            };
             web.DownloadStarting += SaveDocument;
             web.NewWindowRequested += (sender, e) =>
             {
