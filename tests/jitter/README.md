@@ -31,3 +31,11 @@ Each trial starts with an enabled button at the injection coordinates and an ina
 The primary sample spans the renderer's pointer-up timestamp to the message after the rendering opportunity. It is a screen-response proxy. Physical pen sensing, panel scanout and firmware recognition are outside this measurement. The separate host press-to-acknowledgement metric includes the input transport, tap dwell, event queuing and receipt of the result by the runner. Inspect both this metric and actual down-to-up time when a slow frame delays the next input.
 
 Run platforms sequentially when comparing them. Use measured distributions for the standard workload and the full range for the three-run stress case. Profiled timings are kept out of both distributions.
+
+### Continuous pen replay
+
+Run `node tests/jitter/long-ink.cjs` with the same optional `JITTER_WEB_ROOT`, `JITTER_ANDROID_SERIAL` and `JITTER_OUT` settings. Use a dedicated test profile. The runner opens a 1,000-stroke page referenced by a Board. It replays a continuous pressure, tilt and twist trace for each of five tools (240 animation frames, eight samples per frame), then checks the stored tool order and all sample counts. It reports frame gaps after the first frame, including stalls above 50 ms. This measures renderer pacing with synthetic pointer input. It does not measure hardware-to-display latency. Compare only the same browser, device, display cadence and trace.
+
+### Accumulated handwriting
+
+Set `JITTER_ACCUMULATE=1` with the continuous replay command for a page with 5,000 existing strokes and 120 additional strokes per tool. Override counts via `JITTER_INK_COUNT` and `JITTER_LINES_PER_TOOL`. The test waits for viewport replay to finish, then includes every drawing frame and two inter-stroke frames. It records main-thread long tasks and completed storage writes, checks all appended tools and sample counts, and verifies the page length after a reload. Storage timings start at the write call, excluding serialization. This is a steady-state drawing test. Use the separate cold stress run to measure open and zoom latency.

@@ -6,7 +6,7 @@
   const gap = 24;
   const reference = window.lectureBoardReference;
   const cardChrome = { horizontal: 22, vertical: 59, pageGap: 8 };
-  const holdDelayMs = 450;
+  const preferences = window.lectureDeviceSettings;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const kindName = kind => window.lectureTheme.apps[kind]?.name || 'Document';
   const page = document.querySelector('main[data-screen="map"]');
@@ -16,8 +16,21 @@
   const unsaved = new Map();
   let generation = 0;
   let camera, activeCardDrag;
-  const cardDragThreshold = 4;
   let message, history, editorBar, presenting;
+  function removeSelectedReference() {
+    if (!selected || !board) return false;
+    activeCardDrag?.cancel();
+    const id = selected;
+    board.nodes = board.nodes.filter(item => item.id !== id);
+    board.links = board.links.filter(edge => !edge.includes(id));
+    selected = connecting = null;
+    store();
+    renderNodes();
+    viewport.focus({preventScroll:true});
+    return true;
+  }
+  window.lectureStylus.bind(page, 'board', action => action === 'delete' && removeSelectedReference());
+
   function snapshot() {
     return structuredClone({ title: board.title, tags: board.tags, appearance: board.appearance, order:board.order, nodes: board.nodes, links: board.links });
   }
@@ -373,7 +386,7 @@
   async function create(groupId = null) {
     const scope = window.lectureCatalog.scope;
     const createdAt = Date.now();
-    const record = { id: crypto.randomUUID(), title: 'Untitled Board', tags: [], nodes: [], links: [], createdAt, updatedAt: createdAt };
+    const record = { id: crypto.randomUUID(), title: 'Untitled Board', tags: [], nodes: [], links: [], appearance:preferences.paper('board'), createdAt, updatedAt: createdAt };
     if (groupId !== null) await window.lectureGroups.assign('map', record.id, groupId);
     try { localStorage.setItem(prefix + record.id, JSON.stringify(record)); }
     catch {
@@ -427,6 +440,7 @@
     });
     setupDrag();
     if (previousView) Object.assign(camera, previousView);
+    else camera.zoom = preferences.habit('boardZoom',1);
     editorBar = camera.editorBar({
       title: board.title, titleLabel: 'Board title', history, configure, output: boardOutput,
       backLabel: window.lectureCatalog.scope === 'map' ? 'Back to Boards' : 'Back to Library',
@@ -550,15 +564,24 @@
           tools.append(pager);
         }
       }
-      tools.append(connect,
+      const arrange = button('Layer order', 'lui-quiet', () => {
+        const layers = window.lectureLayers, selection = new Set([node]);
+        layers.open(direction => {
+          const order = layers.arrange(board.nodes, selection, direction);
+          return layers.changes(board.nodes, order) ? order : null;
+        }, ordered => {
+          board.nodes = ordered;
+          store();
+          const cards = new Map([...world.querySelectorAll('.lb-node')].map(card => [card.dataset.id,card]));
+          // Update stacking without moving a reference's live iframe in the DOM.
+          for (const [index,item] of ordered.entries()) cards.get(item.id).style.zIndex = String(index + 1);
+          renderBoardSelection();
+        });
+      });
+      arrange.disabled = board.nodes.length < 2;
+      tools.append(connect, arrange,
         window.lectureUI.iconButton('Shrink reference', 'zoom-out', () => resizeBy(.8), true),
-        window.lectureUI.iconButton('Enlarge reference', 'zoom-in', () => resizeBy(1.25), true), button('Remove', 'lui-quiet', () => {
-        board.nodes = board.nodes.filter(item => item.id !== id);
-        board.links = board.links.filter(edge => !edge.includes(id));
-        selected = null;
-        store();
-        renderNodes();
-      }));
+        window.lectureUI.iconButton('Enlarge reference', 'zoom-in', () => resizeBy(1.25), true), button('Remove', 'lui-quiet', removeSelectedReference));
     }
   }
   function configureReference(node) {
@@ -712,9 +735,10 @@
   function place(card, node) {
     card.style.transform = 'translate(' + node.x + 'px,' + node.y + 'px)' + (node.rotation ? ' rotate(' + node.rotation + 'deg)' : '');
   }
-  function mountCard(node, previous) {
+  function mountCard(node, previous, index = board.nodes.indexOf(node)) {
     const doc = sourceOf(node);
     const { card, body } = referenceCard(node, doc, true);
+    card.style.zIndex = String(index + 1);
     if (previous) {
       for (const target of previous.querySelectorAll('.lb-preview, .lb-ref-page')) observer.unobserve(target);
       previous.replaceWith(card);
@@ -738,7 +762,7 @@
     world.replaceChildren(sheet, lines);
     world.style.setProperty('--lb-node-width', nodeWidth + 'px');
     world.style.setProperty('--lb-node-height', nodeHeight + 'px');
-    for (const node of board.nodes) mountCard(node);
+    for (const [index,node] of board.nodes.entries()) mountCard(node,null,index);
     if (!board.nodes.length) world.append(el('p', 'lb-hint', 'Add a reference to start your mind map.'));
     sizeWorld();
     drawLinks();
@@ -813,14 +837,14 @@
         finish({ type: 'pointercancel', pointerId: e.pointerId });
         suppressClick = true;
       } };
-      if (!handle && reference.supports(node.kind) && e.pointerType !== 'mouse') hold = setTimeout(() => showSettings(card, node), holdDelayMs);
+      if (!handle && reference.supports(node.kind) && e.pointerType !== 'mouse') hold = setTimeout(() => showSettings(card, node), preferences.number('holdMs'));
       (handle || card).setPointerCapture(e.pointerId);
     });
     viewport.addEventListener('pointermove', e => {
       if (!drag || drag.id !== e.pointerId) return;
       const { card, node } = drag;
       const dx = (e.clientX - drag.cx) / camera.zoom, dy = (e.clientY - drag.cy) / camera.zoom;
-      if (!drag.moved && Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < cardDragThreshold) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) < preferences.number('cardDragPx')) return;
       if (!drag.moved) { clearTimeout(hold); drag.moved = true; select(node.id); }
       if (drag.rotate) {
         const angle = Math.atan2(e.clientY - drag.center.y, e.clientX - drag.center.x);
@@ -942,6 +966,7 @@
     if (window.lectureLinks.back()) return true;
     if (connecting) { connecting = null; select(selected); return true; }
     activeCardDrag?.cancel();
+    if (camera) preferences.save('boardZoom',camera.zoom);
     camera?.dispose();
     camera = null;
     previews.jobs.flush(prefix + board.id);

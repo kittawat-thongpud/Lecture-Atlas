@@ -74,14 +74,14 @@ class CanvasPages {
 // Rasterize the visible piece of paper at display density. The drawing coordinates
 // always belong to the entire sheet, even when the bitmap covers a small corner.
 class InkViewport {
-  static maxRasterPixels = 6 * 1024 * 1024;
+  static get maxRasterPixels() { return window.lectureDeviceSettings.number('rasterMegapixels') * 1024 * 1024; }
   static maxEdge = 4096;
   static measure(sheet, surface) {
     const paper = sheet.getBoundingClientRect(), view = surface.getBoundingClientRect();
     const w = sheet.clientWidth, h = sheet.clientHeight;
     if (!w || !h || !paper.width || !paper.height) return null;
     const sx = paper.width / w, sy = paper.height / h;
-    const tile = 96;
+    const tile = window.lectureDeviceSettings.number('viewportTile');
     const start = (delta, scale) => Math.max(0, Math.floor(delta / tile) * tile / scale);
     const end = (delta, scale, limit) => Math.min(limit, Math.ceil(delta / tile) * tile / scale);
     const left = start(view.left - paper.left, sx), top = start(view.top - paper.top, sy);

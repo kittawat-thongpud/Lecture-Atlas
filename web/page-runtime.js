@@ -1,7 +1,6 @@
 (() => {
   'use strict';
   const scale = Object.freeze({ initial: 1, min: .25, max: 4, step: .25, percent: 100 });
-  const spatialScale = Object.freeze({ min: .01, max: 16, paperStep: .05 });
   function stepZoom(value, direction, limits) {
     if (limits === scale) return clamp(value + direction * scale.step, limits.min, limits.max);
     // Snap gestures and Fit page values to the next button stop. Going back
@@ -13,7 +12,7 @@
     const next = direction > 0 ? Math.floor(position) + 1 : Math.ceil(position) - 1;
     return clamp(next * step, limits.min, limits.max);
   }
-  const input = Object.freeze({ linePixels: 16, maxWheelDelta: 180, wheelSensitivity: .008, minimumVisible: 48, panSlack: 1 / 3 });
+  const input = Object.freeze({ linePixels: 16, maxWheelDelta: 180, minimumVisible: 48, panSlack: 1 / 3 });
   const clamp = (value, lo, hi) => Math.max(lo, Math.min(value, hi));
   const zoomOrigin = Object.freeze({ center: .5, start: 0 });
   const controls = 'input, select, textarea, [contenteditable="true"], dialog, [role="menu"], .lui-inline-text, .lui-property-bar, .lui-properties-trigger, .lui-tool-properties, .lui-board-menu, .lui-page-controls, .lui-context-menu';
@@ -45,7 +44,7 @@
     if (angle > halfTurn) return angle - turn;
     return angle <= -halfTurn ? angle + turn : angle;
   }
-  const feedbackIdleMs = 750;
+  const preferences = window.lectureDeviceSettings;
   function transformLabel(action, value) {
     if (action === 'rotate') return rotationDegrees(Math.round(value)) + '°';
     const width = Math.round(value.scaleX * scale.percent) + '%';
@@ -77,7 +76,7 @@
       this.feedback.hidden = false;
       this.positionFeedback();
       clearTimeout(this.feedbackTimer);
-      this.feedbackTimer = setTimeout(() => { this.feedback.hidden = true; }, feedbackIdleMs);
+      this.feedbackTimer = setTimeout(() => { this.feedback.hidden = true; }, preferences.number('transformReadoutMs'));
     }
     endTransform() {
       clearTimeout(this.feedbackTimer);
@@ -196,7 +195,8 @@
     get limits() {
       const page = this.options.paper?.();
       const fit = page ? this.fitFactor(page) : 1;
-      return { min: Math.min(spatialScale.min, fit), max: spatialScale.max, step: page ? spatialScale.paperStep : scale.step };
+      return { min: Math.min(preferences.number('zoomMinPct') / 100, fit), max: preferences.number('zoomMaxPct') / 100,
+        step: page ? preferences.number('paperZoomStepPct') / 100 : scale.step };
     }
     fitFactor(page) {
       const area = this.fitArea();
@@ -216,12 +216,14 @@
       this.zoomAt(this.fitFactor(paper), { clientX: area.left + area.width / 2, clientY: area.top + area.height / 2 },
         { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 });
     }
+    resetZoom(value = scale.initial) {
+      this.zoom = clamp(value, this.limits.min, this.limits.max);
+      this.pan = { x: 0, y: 0 };
+      this.render();
+    }
     setZoom(value, reset = false) {
-      if (reset) {
-        this.zoom = scale.initial;
-        this.pan = { x: 0, y: 0 };
-        this.render();
-      } else this.zoomAt(value, this.center());
+      if (reset) this.resetZoom();
+      else this.zoomAt(value, this.center());
     }
     zoomAt(value, focus, previous = focus) {
       const b = this.world.getBoundingClientRect();
@@ -353,7 +355,7 @@
       this.wheel = null;
       cancelAnimationFrame(frame);
       if (!this.active) return;
-      if (pinch) this.zoomAt(this.zoom * Math.exp(-y * input.wheelSensitivity), focus);
+      if (pinch) this.zoomAt(this.zoom * Math.exp(-y * preferences.number('wheelSensitivity')), focus);
       else this.panBy(-x, -y);
     }
     resetInput() {

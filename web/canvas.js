@@ -347,7 +347,8 @@
   const defaultTextUsePen = find('#lui-default-text-use-pen');
   const defaultTextSettings = find('.lui-default-text-settings');
   const inlineTextBox = find('.lui-inline-text');
-  const inlineTextInput = inlineTextBox.querySelector('textarea');
+  const inlineTextInput = inlineTextBox.querySelector('[contenteditable]');
+  const richText = window.lectureCanvasText;
   const inlineTextTools = find('.lui-inline-text-tools');
   const deleteTextButton = find('[data-action="delete-inline-text"]');
   const editTextButton = find('[data-action="edit-selected-text"]');
@@ -370,6 +371,7 @@
     mono: ['Monospace', 'Consolas, "Roboto Mono", monospace'],
     thai: ['Thai sans', '"Leelawadee UI", "Noto Sans Thai", Tahoma, sans-serif']
   };
+  const systemFont = window.lectureDeviceSettings.addFont(Object.entries(textFonts).map(([id,[label]]) => [id,label]));
   const textAlignmentOffsets = { left: 0, center: .5, right: 1 };
   const normalizeTextAlignment = (alignment) => Object.hasOwn(textAlignmentOffsets, alignment) ? alignment : 'left';
   const normalizeTextFont = (font) => Object.hasOwn(textFonts, font) ? font : 'system';
@@ -507,7 +509,6 @@
   let selectionPropertiesOpen = false;
   let numberDrag = null;
   let canvasPropertyEdit = null;
-  const propertyPreviewInterval = 1000 / 30;
   const canvasPropertyInputs = new Map([[textSize, 'fontSize'], [textColor, 'color'],
     ...Object.entries(inkPropertyInputs).map(([property, input]) => [input, property])]);
   let canvasSize = { width: 0, height: 0 };
@@ -535,10 +536,9 @@
   let colorDraft = null;
   let colorPickerTarget = null;
   let darkPaper = document.documentElement.dataset.scheme === 'dark';
-  let penDetected = false;
+  let penDetected = false, pointerPenSeen = false;
   let penOnlyPreference = true;
-  const lassoHoldTime = 500;
-  const lassoDragDistance = 7;
+  const deviceSettings = window.lectureDeviceSettings;
   const ink2TexPreview = root.hasAttribute('data-ink2tex-preview');
 
   const inkKey = () => deck.key();
@@ -1182,7 +1182,9 @@
     } else if (stroke.object === 'text') {
       const pad = Math.min(7, box.height / 8);
       const contentWidth = Math.max(1, box.width - 2 * pad);
-      const lines = stroke.textBox ? canvasTextLines(stroke, contentWidth) : stroke.text.split('\n');
+      const mixed = Boolean(stroke.boldRanges?.length);
+      const lines = mixed ? canvasTextLines(stroke, contentWidth)
+        : stroke.textBox ? canvasTextLines(stroke, contentWidth) : stroke.text.split('\n');
       const size = Math.max(1, Math.min(stroke.fontSize, (box.height - 2 * pad) / (lines.length * 1.25)));
       const alignment = normalizeTextAlignment(stroke.alignment);
       const offset = textAlignmentOffsets[alignment];
@@ -1193,10 +1195,30 @@
       context.textBaseline = 'top';
       for (const [index, line] of lines.entries()) {
         const y = box.top + pad + index * size * 1.25;
-        context.fillText(line, x, y, contentWidth);
-        if (stroke.underline === true && line.trim()) {
-          const metrics = context.measureText(line);
-          const width = Math.min(contentWidth, metrics.width);
+        let metrics, width;
+        if (mixed) {
+          const sizes = line.map(run => {
+            context.font = canvasTextFont(size, { ...stroke, bold:run.bold });
+            return context.measureText(run.text).width;
+          });
+          const measuredWidth = sizes.reduce((sum,value) => sum + value,0);
+          width = Math.min(measuredWidth,contentWidth);
+          const fit = measuredWidth > width ? width / measuredWidth : 1;
+          let left = x - width * offset;
+          context.textAlign = 'left';
+          for (const [i,run] of line.entries()) {
+            context.font = canvasTextFont(size, { ...stroke, bold:run.bold });
+            const runWidth = sizes[i] * fit;
+            if (runWidth > 0) context.fillText(run.text, left, y, runWidth);
+            left += runWidth;
+          }
+          if (width) metrics = context.measureText(line[0].text);
+        } else {
+          context.fillText(line, x, y, contentWidth);
+          if (line.trim() && stroke.underline) metrics = context.measureText(line);
+          width = metrics && Math.min(contentWidth, metrics.width);
+        }
+        if (stroke.underline === true && metrics) {
           const baseline = -(metrics.alphabeticBaseline ?? -size * .8);
           context.fillRect(x - width * offset, y + baseline + Math.max(1, size * .08), width, Math.max(1, size * .055));
         }
@@ -1305,6 +1327,44 @@
     return null;
   }
 
+  const shapeHandles = new Map();
+  const selectionHandleSelector = '[data-selection-handle], [data-shape-control]:not([hidden])';
+  function shapeGeometry(stroke) {
+    if (!stroke?.shape || stroke.points.length < 3 || shapeEndpoints(stroke)) return null;
+    const points = stroke.points.map(pixels);
+    return window.lectureShapes.geometry(stroke, points, pointBounds(points));
+  }
+
+  function selectionShapeHandles(stroke, view, scaleX, scaleY) {
+    const ends = stroke && shapeEndpoints(stroke);
+    const controls = ends ? ends.map((index, side) => ({
+      key: 'end-' + side,
+      label: `Drag ${side ? 'end' : 'start'} to change length`,
+      point: pixels(stroke.points[index])
+    })) : shapeGeometry(stroke)?.handles || [];
+    const axisHandleOffset = deviceSettings.number('shapeHandleGap');
+    const active = new Set(controls.map(control => control.key));
+    for (const [key,handle] of shapeHandles) handle.hidden = !active.has(key);
+    return controls.map(({key,label,point,outward}) => {
+      let element = shapeHandles.get(key);
+      if (!element) {
+        element = document.createElement('button');
+        element.type = 'button';
+        element.className = 'lui-selection-handle lui-shape-control';
+        element.dataset.shapeControl = key;
+        shapeHandles.set(key, element);
+        selectionFrame.append(element);
+      }
+      if (element.getAttribute('aria-label') !== label) {
+        element.setAttribute('aria-label', label);
+        element.title = label;
+      }
+      element.hidden = false;
+      return { element, x:view.left + point.x * scaleX + (outward?.x || 0) * axisHandleOffset,
+        y:view.top + point.y * scaleY + (outward?.y || 0) * axisHandleOffset };
+    });
+  }
+
   function renderSelectionFrame() {
     const replacements = canvasPropertyEdit?.replacements;
     const strokes = selectionTransform?.preview || (replacements
@@ -1319,13 +1379,7 @@
     const scaleX = view.width / canvasSize.width;
     const scaleY = view.height / canvasSize.height;
     const padding = strokes.reduce((largest, stroke) => Math.max(largest, stroke.width * canvasPage.zoom / 2 + 3), 6);
-    const ends=strokes.length===1 && shapeEndpoints(strokes[0]);
-    const handles=[...selectionFrame.querySelectorAll('[data-shape-end]')];
-    const extraHandles=ends ? ends.map((index,i)=>{
-      const point=strokes[0].points[index];
-      return {element:handles[i],x:view.left+point.x*view.width,y:view.top+point.y*view.height};
-    }) : [];
-    for(const handle of handles) handle.hidden=!ends;
+    const extraHandles = selectionShapeHandles(strokes.length === 1 ? strokes[0] : null, view, scaleX, scaleY);
     canvasPage.selection.show({
       left: view.left + bounds.left * scaleX, top: view.top + bounds.top * scaleY,
       width: bounds.width * scaleX, height: bounds.height * scaleY
@@ -1662,12 +1716,23 @@
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
     const transform = (point) => {
-      if(edit.resizeAxes) return {x:edit.bounds.left+(point.x-edit.bounds.left)*edit.resizeAxes.x,y:edit.bounds.top+(point.y-edit.bounds.top)*edit.resizeAxes.y};
+      if (edit.resizeAxes) {
+        const {frame,pivot} = edit.reshape;
+        const local = window.lectureShapes.project(frame, point);
+        return frame.at(pivot.x + (local.x - pivot.x) * edit.resizeAxes.x,
+          pivot.y + (local.y - pivot.y) * edit.resizeAxes.y);
+      }
+      if (edit.reshape && edit.scale !== 1) return transformPoint(point, edit.reshape.frame.center, 1, 0, edit.scale);
       const moved = transformPoint(point, edit.center, cosine, sine, edit.scale);
       return { x: moved.x + edit.shift.x, y: moved.y + edit.shift.y };
     };
     edit.preview = edit.strokes.map((stroke) => {
       const points = stroke.points.map(pixels);
+      if (edit.vertex) {
+        const { index, destination } = edit.vertex;
+        return { ...stroke, points: stroke.points.map((point, i) => i === index || index === 0 && i === points.length - 1
+          ? { ...point, ...normalized(destination), pressure: point.pressure } : point) };
+      }
       if (edit.endpoint) {
         const {indices,side,unit,amount} = edit.endpoint;
         return {...stroke,points:stroke.points.map((point,i)=>{
@@ -1686,6 +1751,8 @@
       const base = { ...stroke };
       if (erasures.length) base.erasures = erasures;
       if (edit.angle) base.rotation = rotationDegrees((stroke.rotation || 0) + edit.angle);
+      const axis = edit.reshape?.frame.angle ?? stroke.shapeAxis;
+      if (Number.isFinite(axis)) base.shapeAxis = axis + angle;
       if (stroke.object) {
         const box = pointBounds(points);
         const at = transform(boxCenter(box));
@@ -1698,7 +1765,7 @@
         };
       }
       return {
-        ...base, width: Math.max(.5, stroke.width * edit.scale),
+        ...base, width: edit.reshape ? stroke.width : Math.max(.5, stroke.width * edit.scale),
         ...((stroke.tool === 'fountain' || stroke.tool === 'marker') && { angle: (stroke.angle ?? settings[stroke.tool].angle) + edit.angle }),
         points: points.map((point, index) => ({ ...stroke.points[index], ...normalized(transform(point)), pressure: stroke.points[index].pressure }))
       };
@@ -1725,7 +1792,10 @@
     if (edit.frame !== null) cancelAnimationFrame(edit.frame);
     clearTimeout(edit.holdTimer);
     if (edit.captureTarget?.hasPointerCapture(edit.pointerId)) edit.captureTarget.releasePointerCapture(edit.pointerId);
-    if (commit && (edit.shift.x || edit.shift.y || edit.endpoint?.amount || edit.resizeAxes && Object.values(edit.resizeAxes).some(scale=>Math.abs(scale-1)>.001) || Math.abs(edit.scale - 1) > .001 || Math.abs(edit.angle) > .1)) {
+    const axisChanged = edit.resizeAxes && Object.values(edit.resizeAxes).some(scale => Math.abs(scale - 1) > .001);
+    const changed = edit.shift.x || edit.shift.y || edit.endpoint?.amount || edit.vertex?.moved
+      || axisChanged || Math.abs(edit.scale - 1) > .001 || Math.abs(edit.angle) > .1;
+    if (commit && changed) {
       updateSelectionTransform(edit);
       const before = boardInk.get(edit.key) || [];
       commitBoardEdit(edit.key, transformedHistory(edit, before), edit.preview, true);
@@ -1760,7 +1830,7 @@
     if (edit.action === 'move') {
       const dx = event.clientX - edit.origin.x;
       const dy = event.clientY - edit.origin.y;
-      if (!edit.dragged && Math.hypot(dx, dy) < lassoDragDistance) return;
+      if (!edit.dragged && Math.hypot(dx, dy) < deviceSettings.number('dragPx')) return;
       edit.dragged = true;
       clearTimeout(edit.holdTimer);
       edit.shift = {
@@ -1770,13 +1840,26 @@
       return;
     }
     const point = pixels(readInkPoint(event, view));
-    if(edit.endpoint) {
+    const min = Number(scaleInput.min) / 100, max = Number(scaleInput.max) / 100;
+    if (edit.endpoint) {
       const {unit,start,length,minLength} = edit.endpoint;
       edit.endpoint.amount = Math.max(minLength-length,(point.x-start.x)*unit.x+(point.y-start.y)*unit.y);
-    } else if (edit.resizeAxes) {
-      edit.resizeAxes.x = clamp(1+(point.x-edit.resizeStart.x)/Math.max(1,edit.bounds.width),.2,4);
-      edit.resizeAxes.y = clamp(1+(point.y-edit.resizeStart.y)/Math.max(1,edit.bounds.height),.2,4);
-    } else if (edit.action === 'resize') edit.scale = clamp(distance(point, edit.center) / edit.startDistance, .2, 4);
+    } else if (edit.vertex) {
+      const { start, original } = edit.vertex;
+      edit.vertex.destination = { x:clamp(original.x + point.x - start.x, 0, canvasSize.width),
+        y:clamp(original.y + point.y - start.y, 0, canvasSize.height) };
+      edit.vertex.moved = distance(original, edit.vertex.destination) > 0;
+    } else if (edit.reshape) {
+      const { frame, start, control, pivot } = edit.reshape;
+      if (frame.uniform) {
+        edit.scale = clamp(distance(point, frame.center) / Math.max(1, distance(start, frame.center)), min, max);
+      } else {
+        const movement = window.lectureShapes.project(frame, point);
+        const initial = window.lectureShapes.project(frame, start);
+        if (control !== 'height') edit.resizeAxes.x = clamp(1 + (movement.x - initial.x) / Math.max(1, frame.high.x - pivot.x), min, max);
+        if (control !== 'width') edit.resizeAxes.y = clamp(1 + (movement.y - initial.y) / Math.max(1, frame.high.y - pivot.y), min, max);
+      }
+    } else if (edit.action === 'resize') edit.scale = clamp(distance(point, edit.center) / edit.startDistance, min, max);
     else {
       const angle = Math.atan2(point.y - edit.center.y, point.x - edit.center.x);
       edit.angle = rotationDegrees((angle - edit.startAngle) * 180 / Math.PI);
@@ -1840,6 +1923,7 @@
     find('[data-action="context-resize"]').disabled = !count;
     find('[data-action="context-rotate"]').disabled = !count;
     find('[data-action="context-delete"]').hidden = !count;
+    find('[data-action="context-arrange"]').hidden = !count;
     find('[data-action="context-properties"]').hidden = !selectedStrokes.some(editableInk);
     find('[data-action="context-recognize"]').disabled = !selectedStrokes.some((stroke) => !stroke.object);
     const item = count === 1 ? selectedStrokes[0] : null;
@@ -1852,6 +1936,28 @@
     setPanel('context');
     showContextPage('actions');
     contextMenu.querySelector('button:not(:disabled)').focus({ preventScroll: true });
+  }
+
+  function arrangeCanvasLayers() {
+    const entries = history();
+    const selected = new Set(selectedStrokes);
+    if (!selected.size) return;
+    const highlights = entries.filter(item => item.tool === 'marker');
+    const foreground = entries.filter(item => !['erase', 'marker', 'lasso'].includes(item.tool));
+    const visibleOrder = [...highlights, ...foreground];
+    const { arrange, changes, open } = window.lectureLayers;
+    setPanel(null);
+    open(direction => {
+      const ordered = [...arrange(highlights, selected, direction), ...arrange(foreground, selected, direction)];
+      return changes(visibleOrder, ordered) ? ordered : null;
+    }, ordered => {
+      // Convert old chronological erasures to per-stroke masks before changing the order.
+      const cuts = subsequentErasures(entries);
+      const replacements = new Map(ordered.map(item => [item, cuts.has(item)
+        ? { ...item, erasures: [...(item.erasures || []), ...cuts.get(item)] } : item]));
+      commitBoardEdit(inkKey(), ordered.map(item => replacements.get(item)),
+        [...selected].map(item => replacements.get(item)));
+    });
   }
 
   function copySelection() {
@@ -2588,10 +2694,10 @@
     const strokes = visible.map(entry => entry.stroke);
     const paths = visible.flatMap(entry => entry.paths);
     const bounds = pointBounds(strokes.flatMap(stroke => stroke.points));
-    window.lectureHandwriting.open(paths, inlineTextInput.maxLength, text => {
+    window.lectureHandwriting.open(paths, richText.limit, text => {
       const entries = history();
       if (key !== inkKey() || !strokes.every(stroke => entries.includes(stroke))) return;
-      const format = {...defaultTextFormat, color:defaultTextFormat.color ?? strokes[0].color};
+      const format = {...defaultTextFormat, font:normalizeTextFont(systemFont(defaultTextFormat.font)), color:defaultTextFormat.color ?? strokes[0].color};
       const width = Math.max(format.fontSize * 4, bounds.width * canvasSize.width);
       const points = textLayoutPoints({x:bounds.left, y:bounds.top}, width, text, format);
       const item = {tool:'pen', object:'text', textBox:true, opacity:100, width:1, ...format, text, points};
@@ -2608,6 +2714,12 @@
     `${italic === true ? 'italic ' : ''}${bold === true ? '700 ' : ''}${size}px ${fontFamily(font)}`;
 
   function wrapCanvasText(text, size, style, width) {
+    if (style.boldRanges?.length) {
+      return richText.layout(text, style, width, run => {
+        probeInk.font = canvasTextFont(size, { ...style, bold:run.bold });
+        return probeInk.measureText(run.text).width;
+      });
+    }
     probeInk.font = canvasTextFont(size, style);
     const measure = (line) => probeInk.measureText(line).width;
     return text.split('\n').flatMap((paragraph) => {
@@ -2647,7 +2759,7 @@
     const entries = history();
     const legacyCuts = subsequentErasures(entries);
     let highlighter = null;
-    const radius = 7 / canvasPage.zoom;
+    const radius = deviceSettings.number('selectionHit') / canvasPage.zoom;
     for (let i = entries.length - 1; i >= 0; i--) {
       const item = entries[i];
       if (item.opacity <= 0) continue;
@@ -2694,14 +2806,15 @@
   function textFormatOf(item = {}) {
     return {
       font: normalizeTextFont(item.font), fontSize: item.fontSize > 0 ? item.fontSize : 24, color: item.color ?? null,
-      bold: item.bold === true, italic: item.italic === true, underline: item.underline === true,
+      bold: item.bold === true, boldRanges: item.boldRanges || [], italic: item.italic === true, underline: item.underline === true,
       alignment: normalizeTextAlignment(item.alignment)
     };
   }
 
   function textLayoutChanged(item, text, format) {
     return !item || text !== item.text || format.font !== normalizeTextFont(item.font) || format.fontSize !== item.fontSize
-      || format.bold !== (item.bold === true) || format.italic !== (item.italic === true);
+      || format.bold !== (item.bold === true) || format.italic !== (item.italic === true)
+      || JSON.stringify(format.boldRanges || []) !== JSON.stringify(item.boldRanges || []);
   }
 
   function textLayoutPoints(anchor, width, text, format) {
@@ -2725,6 +2838,71 @@
     const color = paletteColor(format.color);
     if (canvasPropertyEdit?.input !== textColor && textColor.value !== color) textColor.value = color;
     renderTextFormatButtons(inlineTextTools, format);
+    if (inlineTextEdit) renderBoldState();
+  }
+
+  function renderBoldState() {
+    if (!inlineTextEdit || inlineTextTools.hidden) return;
+    const range = richText.selection(inlineTextInput,inlineTextEdit.bold);
+    const bold = range && range[0] !== range[1] ? richText.coversBold(inlineTextEdit,...range)
+      : inlineTextEdit.pendingBold ?? boldAtCaret(inlineTextEdit,range?.[0]);
+    inlineTextTools.querySelector('[data-text-style="bold"]').setAttribute('aria-pressed', String(bold));
+  }
+
+  function boldAtCaret(edit, offset) {
+    return offset ? richText.coversBold(edit,offset-1,offset) : edit.bold;
+  }
+
+  function toggleTextBold(fromKeyboard = false) {
+    const edit = inlineTextEdit;
+    if (!edit) {
+      const item = selectedTextBox();
+      if (item && !inlineTextTools.hidden) changeTextFormat({bold:!item.bold,boldRanges:[]});
+      return;
+    }
+    const range = richText.selection(inlineTextInput,edit.bold) || edit.selection;
+    if (range && range[0] !== range[1]) {
+      edit.pendingBold = undefined;
+      edit.boldRanges = richText.withBold(edit.text,edit,...range,!richText.coversBold(edit,...range));
+      richText.write(inlineTextInput,edit.text,edit.bold,edit.boldRanges);
+      inlineTextInput.focus({preventScroll:true});
+      richText.select(inlineTextInput,...range);
+    } else if (fromKeyboard) {
+      edit.pendingBold = !(edit.pendingBold ?? boldAtCaret(edit,range?.[0]));
+    } else {
+      edit.bold = !edit.bold;
+      edit.boldRanges = [];
+      edit.pendingBold = undefined;
+      richText.write(inlineTextInput,edit.text,edit.bold,edit.boldRanges);
+      inlineTextInput.focus({preventScroll:true});
+      richText.select(inlineTextInput,range?.[0] ?? edit.text.length);
+    }
+    renderInlineText();
+  }
+
+  function captureInlineText(event) {
+    const edit = inlineTextEdit;
+    if (!edit) return;
+    const next = richText.read(inlineTextInput,edit.bold);
+    const range = richText.selection(inlineTextInput,edit.bold);
+    if (next.text.length > richText.limit) {
+      next.text = next.text.slice(0,richText.limit);
+      next.boldRanges = next.boldRanges.filter(run => run.start < richText.limit)
+        .map(run => ({...run,end:Math.min(run.end,richText.limit)}));
+      richText.write(inlineTextInput,next.text,edit.bold,next.boldRanges);
+      richText.select(inlineTextInput,Math.min(range?.[0] ?? richText.limit,richText.limit));
+    } else if (!event.isComposing && edit.pendingBold !== undefined && next.text !== edit.text) {
+      let start = 0, end = next.text.length, previousEnd = edit.text.length;
+      while (start < previousEnd && edit.text[start] === next.text[start]) start++;
+      while (end > start && previousEnd > start && next.text[end-1] === edit.text[previousEnd-1]) { end--; previousEnd--; }
+      if (end > start) {
+        next.boldRanges = richText.withBold(next.text,{...edit,...next},start,end,edit.pendingBold);
+        richText.write(inlineTextInput,next.text,edit.bold,next.boldRanges);
+        richText.select(inlineTextInput,range?.[1] ?? end);
+      }
+    }
+    Object.assign(edit,next);
+    renderInlineText();
   }
 
   function editingPropertyInput(input) {
@@ -2759,18 +2937,18 @@
     const box = item && pointBounds(item.points.map(pixels));
     const width = box ? box.width : Math.min(360, (target.visibleWidth || canvasSize.width) * .86);
     if (item) setBoardSelection([item]);
-    const format = item ? textFormatOf(item) : defaultTextFormat;
+    const format = item ? textFormatOf(item) : { ...defaultTextFormat, font:normalizeTextFont(systemFont(defaultTextFormat.font)) };
     inlineTextEdit = {
-      ...format, key: target.key, item, color: format.color ?? inkColorFor('pen'),
+      ...format, key: target.key, item, text:item?.text || '', color: format.color ?? inkColorFor('pen'),
       width, anchor: item ? item.points[0] : itemBox(target, width, format.fontSize * 1.25 + 14)[0]
     };
     inlineTextBox.hidden = false;
-    inlineTextInput.value = item?.text || '';
+    richText.write(inlineTextInput,inlineTextEdit.text,inlineTextEdit.bold,inlineTextEdit.boldRanges);
     setPanel(null);
     hideInkCursor();
     redrawInk();
     inlineTextInput.focus();
-    inlineTextInput.setSelectionRange(inlineTextInput.value.length, inlineTextInput.value.length);
+    richText.select(inlineTextInput,inlineTextEdit.text.length);
   }
 
   function positionCanvasTools(toolbar, anchor, gapAbove = 7) {
@@ -2791,7 +2969,7 @@
     const below = box.bottom + 7;
     let y = clamp(above >= top || below > bottom ? above : below, top, bottom);
     if (anchor === selectionFrame) {
-      const grips = [...anchor.querySelectorAll('[data-selection-handle], [data-shape-end]')].map(handle => handle.getBoundingClientRect())
+      const grips = [...anchor.querySelectorAll(selectionHandleSelector)].map(handle => handle.getBoundingClientRect())
         .filter(rect => x < rect.right && x + width > rect.left);
       const positions = [y, ...grips.flatMap(rect => [rect.top - height - 2, rect.bottom + 2])];
       const free = positions.filter(pos => pos >= top && pos <= bottom && grips.every(rect => pos + height <= rect.top || pos >= rect.bottom));
@@ -2809,6 +2987,7 @@
 
   function renderSelectionTools() {
     const available = !selectionFrame.hidden && !selectionFrame.hasAttribute('data-outside') && !selectionTransform && !openPanel;
+    find('[data-action="board-arrange"]').hidden = !available || Boolean(inlineTextEdit);
     const item = available ? selectedTextBox() : null;
     const inkItems = available && !item ? selectedStrokes.filter(editableInk) : [];
     const format = inlineTextEdit || (selectionPropertiesOpen && item && textFormatOf(item));
@@ -2855,7 +3034,7 @@
     const preview = canvasPropertyEdit?.editor === inlineTextEdit && canvasPropertyEdit.preview;
     const format = preview ? { ...inlineTextEdit, ...preview } : inlineTextEdit;
     const { anchor, item, width, fontSize, color, underline, alignment } = format;
-    const text = inlineTextInput.value;
+    const { text } = inlineTextEdit;
     const layoutChanged = textLayoutChanged(item, text, format);
     const points = layoutChanged ? textLayoutPoints(anchor, width, text, format) : item.points;
     inlineTextEdit.points = points;
@@ -2875,8 +3054,7 @@
   function finishInlineText(save = true) {
     if (!inlineTextEdit) return;
     if (canvasPropertyEdit?.editor === inlineTextEdit) finishCanvasPropertyEdit(save);
-    const { key, item, font, fontSize, color, bold, italic, underline, alignment, points, layoutChanged } = inlineTextEdit;
-    const text = inlineTextInput.value;
+    const { key, item, text, font, fontSize, color, bold, boldRanges, italic, underline, alignment, points, layoutChanged } = inlineTextEdit;
     inlineTextEdit = null;
     window.lecturePanels.release(inlineTextBox);
     inlineTextBox.hidden = true;
@@ -2886,7 +3064,7 @@
       || alignment !== normalizeTextAlignment(item?.alignment);
     if (!save || !text.trim() || (!layoutChanged && !formatChanged)) return redrawInk();
     const updated = { tool: 'pen', object: 'text', opacity: 100, width: 1, ...item,
-      text, font, fontSize, color, bold, italic, underline, alignment, points, ...(layoutChanged && { textBox: true }) };
+      text, font, fontSize, color, bold, boldRanges, italic, underline, alignment, points, ...(layoutChanged && { textBox: true }) };
     selectInsertedItem({ key, centered: true });
     const entries = history();
     if (item && !entries.includes(item)) return redrawInk();
@@ -2942,7 +3120,7 @@
       edit.frame = requestAnimationFrame(tickCanvasProperty);
       return;
     }
-    edit.nextTick = time + propertyPreviewInterval;
+    edit.nextTick = time + 1000 / deviceSettings.number('propertyHz');
     edit.lastValue = edit.pending;
     if (edit.editor) {
       edit.preview = { [edit.property]: edit.pending };
@@ -3723,6 +3901,7 @@
   function paintStrokePreview(candidate) {
     if (candidate.previewFrame !== null) cancelAnimationFrame(candidate.previewFrame);
     candidate.previewFrame = null;
+    candidate.brushPreview = null;
     clearWetInk();
     paintStroke(candidate.stroke);
   }
@@ -3818,7 +3997,7 @@
     if (!candidate) return;
     const { pointerId, key, stroke, hold, lassoTimer, eraser, previewFrame } = candidate;
     if (previewFrame !== null) {
-      if (commit && !eraser) paintStrokePreview(candidate);
+      if (commit && !eraser) flushBrushPreview(candidate);
       else cancelAnimationFrame(previewFrame);
     }
     activeStroke = null;
@@ -3850,6 +4029,7 @@
     else clearWetInk();
     if (inkCanvas.hasPointerCapture(pointerId)) inkCanvas.releasePointerCapture(pointerId);
     delete liveCanvas.dataset.layer;
+    window.lecturePreviews.jobs.resume();
     if (viewportJob?.images) publishViewport(viewportJob);
   }
 
@@ -3857,13 +4037,20 @@
     penOnlyInput.disabled = !penDetected;
     penOnlyInput.checked = penOnlyActive();
     penOnlyHelp.hidden = penDetected;
-    penOnlyHelp.textContent = tabletPenMode ? 'Tap the canvas with your pen to enable this option.' : 'Available on Android tablets.';
+    penOnlyHelp.textContent = tabletPenMode ? 'Connect your pen or hover over the Canvas to enable this option.' : 'Available on Android tablets.';
+  }
+
+  function refreshPenAvailability() {
+    const available = tabletPenMode && (pointerPenSeen || window.lectureStylus.connected);
+    if (penDetected === available) return;
+    penDetected = available;
+    renderPenMode();
   }
 
   function detectTabletPen(event) {
-    if (!tabletPenMode || penDetected || !event.isTrusted || event.pointerType !== 'pen') return;
-    penDetected = true;
-    renderPenMode();
+    if (!tabletPenMode || pointerPenSeen || !event.isTrusted || event.pointerType !== 'pen') return;
+    pointerPenSeen = true;
+    refreshPenAvailability();
   }
 
   function eraserOptions() {
@@ -4176,6 +4363,13 @@
     });
   }
 
+  function flushBrushPreview(candidate) {
+    if (candidate.previewFrame !== null) cancelAnimationFrame(candidate.previewFrame);
+    candidate.previewFrame = null;
+    candidate.brushPreview ??= painter.liveBrush(candidate.stroke, wetInk, canvasSize, darkPaper);
+    candidate.brushPreview();
+  }
+
   function appendInkPoint(candidate, point) {
     const { stroke, eraser } = candidate;
     const previous = stroke.points.at(-1);
@@ -4185,7 +4379,7 @@
       if (candidate.previewFrame === null) {
         candidate.previewFrame = requestAnimationFrame(() => {
           candidate.previewFrame = null;
-          if (activeStroke === candidate) paintStrokePreview(candidate);
+          if (activeStroke === candidate) flushBrushPreview(candidate);
         });
       }
     } else if (!usesGuide(stroke.tool)) {
@@ -4196,7 +4390,7 @@
   function scheduleLassoHold(event, onHold) {
     if (event.pointerType !== 'pen' && event.pointerType !== 'touch') return;
     const at = { clientX: event.clientX, clientY: event.clientY };
-    return setTimeout(() => onHold(at), lassoHoldTime);
+    return setTimeout(() => onHold(at), deviceSettings.number('canvasHoldMs'));
   }
 
   function startSelectionMove(event) {
@@ -4227,10 +4421,14 @@
   });
 
   for (const event of ['pointerover', 'pointerdown', 'pointermove']) root.addEventListener(event, detectTabletPen, true);
+  document.addEventListener('lecture-pen-device', event => {
+    if (!event.detail) pointerPenSeen = false;
+    refreshPenAvailability();
+  });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden || !penDetected) return;
-    penDetected = false;
-    renderPenMode();
+    if (!document.hidden) return;
+    pointerPenSeen = false;
+    refreshPenAvailability();
   });
 
   surface.addEventListener('pointerdown', (event) => {
@@ -4273,6 +4471,7 @@
     liveCanvas.style.opacity = opacity / 100;
     liveCanvas.dataset.layer = inputTool === 'marker' ? 'highlight' : 'ink';
     const eraser = inputTool === 'erase' ? createEraser(mode) : null;
+    window.lecturePreviews.jobs.pause();
     activeStroke = {
       pointerId: event.pointerId, key: inkKey(), stroke, guide, hold, eraser, previewFrame: null,
       lassoOrigin: inputTool === 'lasso' ? { x: event.clientX, y: event.clientY } : null, lassoMoved: false
@@ -4305,7 +4504,7 @@
     const bounds = world.getBoundingClientRect();
     const coalesced = event.getCoalescedEvents?.();
     for (const sample of coalesced?.length ? coalesced : [event]) {
-      if (activeStroke.lassoOrigin && !activeStroke.lassoMoved && distance(activeStroke.lassoOrigin, { x: sample.clientX, y: sample.clientY }) >= lassoDragDistance) {
+      if (activeStroke.lassoOrigin && !activeStroke.lassoMoved && distance(activeStroke.lassoOrigin, { x: sample.clientX, y: sample.clientY }) >= deviceSettings.number('dragPx')) {
         activeStroke.lassoMoved = true;
         clearTimeout(activeStroke.lassoTimer);
       }
@@ -4324,7 +4523,7 @@
 
   document.addEventListener('pointerup', (event) => {
     if (activeStroke?.pointerId !== event.pointerId) return;
-    if (activeStroke.lassoOrigin && !activeStroke.lassoMoved && distance(activeStroke.lassoOrigin, { x: event.clientX, y: event.clientY }) < lassoDragDistance) {
+    if (activeStroke.lassoOrigin && !activeStroke.lassoMoved && distance(activeStroke.lassoOrigin, { x: event.clientX, y: event.clientY }) < deviceSettings.number('dragPx')) {
       finishInk(false);
       selectAtPoint(event);
       return;
@@ -4363,49 +4562,62 @@
     openLassoMenu(event);
   });
 
-  for (const [side,label] of ['Start','End'].entries()) {
-    const handle=document.createElement('button');
-    handle.type='button';
-    handle.className='lui-selection-handle lui-shape-end';
-    handle.dataset.shapeEnd=side;
-    handle.setAttribute('aria-label',`Drag ${label.toLowerCase()} to change length`);
-    handle.hidden=true;
-    selectionFrame.append(handle);
-  }
-  for (const handle of selectionFrame.querySelectorAll('[data-selection-handle], [data-shape-end]')) {
-    handle.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || !event.isPrimary || !selectedStrokes.length || activeStroke || canvasPage.drag
-        || canvasPage.navigating) return;
-      event.preventDefault();
-      setPanel(null);
-      const edit = beginSelectionTransform('handle', handle.dataset.selectionHandle || 'length');
-      if (!edit) return;
-      const point = pixels(readInkPoint(event, world.getBoundingClientRect()));
-      edit.pointerId = event.pointerId;
-      edit.captureTarget = handle;
-      edit.startDistance = Math.max(1, distance(point, edit.center));
-      edit.startAngle = Math.atan2(point.y - edit.center.y, point.x - edit.center.x);
-      const stroke=edit.strokes.length===1 && edit.strokes[0];
-      if(handle.dataset.shapeEnd!==undefined) {
-        const indices=shapeEndpoints(stroke), side=Number(handle.dataset.shapeEnd);
-        const [from,to]=[pixels(stroke.points[indices[1-side]]),pixels(stroke.points[indices[side]])];
-        const length=distance(from,to);
-        if (!length) { finishSelectionTransform(false); return; }
-        const unit={x:(to.x-from.x)/length,y:(to.y-from.y)/length};
-        const headDepth=stroke.points.reduce((deep,p,i)=>{
-          const tip=i>=indices[1] ? pixels(stroke.points[indices[1]]) : pixels(stroke.points[indices[0]]);
-          return Math.max(deep,distance(tip,pixels(p)));
-        },0);
-        edit.endpoint={indices,side,start:point,length,unit,amount:0,minLength:Math.min(length,Math.max(stroke.width,2*headDepth))};
-      } else if(edit.action==='resize' && stroke?.shape && !shapeEndpoints(stroke)) {
-        edit.resizeAxes={x:1,y:1};
-        edit.resizeStart=point;
+  selectionFrame.addEventListener('pointerdown', event => {
+    let handle = event.target.closest(selectionHandleSelector);
+    if (!handle || event.button !== 0 || !event.isPrimary || !selectedStrokes.length || activeStroke || canvasPage.drag
+      || canvasPage.navigating) return;
+    // Overlapping touch targets still select the control nearest the visible glyph.
+    const hit = {x:event.clientX,y:event.clientY};
+    let nearest = Infinity;
+    for (const candidate of selectionFrame.querySelectorAll(selectionHandleSelector)) {
+      if (candidate.hidden) continue;
+      const rect = candidate.getBoundingClientRect();
+      if (hit.x < rect.left || hit.x > rect.right || hit.y < rect.top || hit.y > rect.bottom) continue;
+      const offset = distance(hit,{x:rect.left + rect.width / 2,y:rect.top + rect.height / 2});
+      if (offset < nearest) { nearest = offset; handle = candidate; }
+    }
+    event.preventDefault();
+    setPanel(null);
+    const control = handle.dataset.shapeControl || '';
+    const action = handle.dataset.selectionHandle || (control === 'center' ? 'move'
+      : control.startsWith('end-') || control.startsWith('vertex-') ? 'geometry' : 'resize');
+    const edit = beginSelectionTransform('handle', action);
+    if (!edit) return;
+    const point = pixels(readInkPoint(event, world.getBoundingClientRect()));
+    edit.pointerId = event.pointerId;
+    edit.captureTarget = handle;
+    edit.startDistance = Math.max(1, distance(point, edit.center));
+    edit.startAngle = Math.atan2(point.y - edit.center.y, point.x - edit.center.x);
+    const stroke=edit.strokes.length===1 && edit.strokes[0];
+    if (control === 'center') {
+      edit.origin = { x:event.clientX, y:event.clientY };
+      edit.centerControl = true;
+    } else if (control.startsWith('vertex-')) {
+      const index = Number(control.slice('vertex-'.length));
+      const original = pixels(stroke.points[index]);
+      edit.vertex = { index, original, start:point, destination:original, moved:false };
+    } else if (control.startsWith('end-')) {
+      const indices=shapeEndpoints(stroke), side=Number(control.slice('end-'.length));
+      const [from,to]=[pixels(stroke.points[indices[1-side]]),pixels(stroke.points[indices[side]])];
+      const length=distance(from,to);
+      if (!length) { finishSelectionTransform(false); return; }
+      const unit={x:(to.x-from.x)/length,y:(to.y-from.y)/length};
+      const headDepth=stroke.points.reduce((deep,p,i)=>{
+        const tip=i>=indices[1] ? pixels(stroke.points[indices[1]]) : pixels(stroke.points[indices[0]]);
+        return Math.max(deep,distance(tip,pixels(p)));
+      },0);
+      edit.endpoint={indices,side,start:point,length,unit,amount:0,minLength:Math.min(length,Math.max(stroke.width,2*headDepth))};
+    } else if (edit.action === 'resize') {
+      const frame = shapeGeometry(stroke);
+      if (frame) {
+        edit.reshape = { frame, start:point, control, pivot:frame.ellipse ? {x:0,y:0} : frame.low };
+        if (!frame.uniform) edit.resizeAxes = { x:1, y:1 };
       }
-      handle.setPointerCapture(event.pointerId);
-      renderSelectionTools();
-      hideInkCursor();
-    });
-  }
+    }
+    handle.setPointerCapture(event.pointerId);
+    renderSelectionTools();
+    hideInkCursor();
+  });
 
   document.addEventListener('pointermove', (event) => {
     const edit = selectionTransform;
@@ -4422,7 +4634,7 @@
     const edit = selectionTransform;
     if (edit?.mode !== 'handle' || edit.pointerId !== event.pointerId) return;
     readHandleMovement(edit, event);
-    const tap = edit.action === 'move' && !edit.dragged;
+    const tap = edit.action === 'move' && !edit.dragged && !edit.centerControl;
     finishSelectionTransform(true);
     if (tap) selectAtPoint(event, true);
     renderInkCursor(event);
@@ -4606,7 +4818,7 @@
       if (!points.length || (stroke.object && (points.length !== 2 || !['equation', 'image', 'text'].includes(stroke.object)))) return [];
       if (stroke.object === 'equation' && typeof stroke.source !== 'string') return [];
       if (stroke.object === 'image' && typeof stroke.asset !== 'string') return [];
-      if (stroke.object === 'text' && (typeof stroke.text !== 'string' || !stroke.text.trim() || stroke.text.length > 1500
+      if (stroke.object === 'text' && (typeof stroke.text !== 'string' || !stroke.text.trim() || stroke.text.length > richText.limit
         || !Number.isFinite(stroke.fontSize) || stroke.fontSize <= 0)) return [];
       if (stroke.rotation !== undefined && !Number.isFinite(stroke.rotation)) return [];
       const { erasures = [], tiltSamples, twistSamples, timeSamples, timeOrigin, imageAdjustment, ...data } = stroke;
@@ -4630,10 +4842,17 @@
       });
       const decoded = { ...data, points, ...(masks.length && { erasures: masks }),
         ...(stroke.object === 'image' && imageAdjust.valid(imageAdjustment) && { imageAdjustment }) };
-      // Plain packed strokes can be reused verbatim on the next save. Other
-      // records go through the normal validated encoder before being memoized.
-      if (!stroke.object && !stroke.erasures && !tiltSamples && !twistSamples && !timeSamples &&
-          timeOrigin === undefined && imageAdjustment === undefined &&
+      // Keep validated pen telemetry packed as well. Re-encoding every
+      // timestamp, tilt and twist on the first save of a lecture can block input.
+      const samplesFit = (samples, valid) => samples === undefined ||
+        (Array.isArray(samples) && samples.length === points.length && samples.every(valid));
+      if (!stroke.object && !stroke.erasures && imageAdjustment === undefined &&
+          (timeSamples === undefined ? timeOrigin === undefined : Number.isSafeInteger(timeOrigin)) &&
+          samplesFit(timeSamples, Number.isSafeInteger) &&
+          (tiltSamples === undefined || (stroke.tool === 'pencil' &&
+            samplesFit(tiltSamples, n => Number.isInteger(n) && n >= 0 && n <= 100))) &&
+          (twistSamples === undefined || (['marker','fountain'].includes(stroke.tool) &&
+            samplesFit(twistSamples, n => Number.isInteger(n) && n >= 0 && n < 360))) &&
           points.every((point,i) => Math.round(point.pressure * 255) === stroke.points[i*3+2])) encodedInk.set(decoded,stroke);
       return [decoded];
     });
@@ -4655,20 +4874,21 @@
     return JSON.parse(await new Response(stream).text());
   }
 
+  function drawingState() {
+    return {
+      ...drawingPreferences(), inkSlots, selectedInkSlots,
+      tools: Object.fromEntries([...Object.keys(selectedInkSlots), 'erase'].map(id => {
+        const { width, opacity, angle, response, grade, taper } = settings[id];
+        return [id, { width, opacity, angle, response, grade, taper }];
+      }))
+    };
+  }
+
+  function rememberDrawing() { deviceSettings.save('canvasDrawing',structuredClone(drawingState())); }
+
   function saveNotebooks() {
     libraryEdited = true;
-    const state = {
-      notebooks,
-      ink: Array.from(savedBoardInk.entries()),
-      drawing: {
-        ...drawingPreferences(), inkSlots, selectedInkSlots,
-        tools: Object.fromEntries([...Object.keys(selectedInkSlots), 'erase'].map((id) => {
-          const { width, opacity, angle, response, grade, taper } = settings[id];
-          return [id, { width, opacity, angle, response, grade, taper }];
-        }))
-      }
-    };
-    const json = JSON.stringify(state);
+    const state = { notebooks, ink: Array.from(savedBoardInk.entries()), drawing: drawingState() };
     const ids = new Set(state.ink.flatMap(([, entries]) => entries.filter((item) => item.object === 'image').map((item) => item.asset)));
     for (const notebook of notebooks) {
       for (const details of Object.values(notebook.details || {})) {
@@ -4678,17 +4898,18 @@
       }
     }
     const media = [...ids].flatMap((id) => boardImages.has(id) ? [[id, boardImages.get(id).data]] : []);
-    const localJson = media.length ? json.slice(0,-1) + ',"media":' + JSON.stringify(media) + '}' : json;
+    const assemble = window.lectureSnapshotBlocks.capture(state,media,deviceSettings.number('saveSliceMs'));
     libraryWrite = libraryWrite.then(async () => {
-      let savedLocally = false;
+      let savedLocally = false, data;
       try {
-        await window.lectureCanvasStorage.write(localJson);
+        data = await assemble();
+        await window.lectureCanvasStorage.write(data.local);
         savedLocally = true;
       } catch { /* The sandbox may block local storage. */ }
       const local = { persisted: savedLocally, media: new Set(savedLocally ? media.map(([id]) => id) : []) };
-      if (!window.openai?.setWidgetState) return local;
+      if (!window.openai?.setWidgetState || !data) return local;
       try {
-        const snapshot = { privateContent: { lectureBoard: await packLibrary(json) } };
+        const snapshot = { privateContent: { lectureBoard: await packLibrary(data.widgetJson()) } };
         if (new TextEncoder().encode(JSON.stringify(snapshot)).length > 16 * 1024) return local;
         await window.openai.setWidgetState(snapshot);
         return { ...local, persisted: true };
@@ -4742,17 +4963,18 @@
       boardInk.set(item[0], decodeStrokes(item[1]));
     }
     restoreBoardImages(state.media);
-    if (state.drawing) {
-      restoreDrawingPreferences(state.drawing);
-      restoreToolPreferences(state.drawing.tools);
-      if (Array.isArray(state.drawing.inkSlots)) {
+    const drawing = deviceSettings.habit('canvasDrawing', state.drawing);
+    if (drawing) {
+      restoreDrawingPreferences(drawing);
+      restoreToolPreferences(drawing.tools);
+      if (Array.isArray(drawing.inkSlots)) {
         for (let index = 0; index < inkSlots.length; index++) {
-          const color = state.drawing.inkSlots[index];
+          const color = drawing.inkSlots[index];
           if (isInkColor(color)) inkSlots[index] = validHexColor(color) || color;
         }
       }
       for (const id of Object.keys(selectedInkSlots)) {
-        const one = state.drawing.selectedInkSlots?.[id];
+        const one = drawing.selectedInkSlots?.[id];
         if (Number.isInteger(one) && one >= 0 && one < inkSlots.length) selectedInkSlots[id] = one;
       }
     }
@@ -4769,14 +4991,15 @@
     boardOrigin = screen === 'map' ? 'map' : 'library';
     current = notebook;
     deck = new CanvasPages(notebook, notebook.selected);
-    tool = lastBrush = 'pen';
+    const brush = deviceSettings.habit('canvasBrush','pen');
+    tool = lastBrush = Object.hasOwn(selectedInkSlots,brush) ? brush : 'pen';
     previousBrush = 'pencil';
-    resetView();
+    resetView({initialZoom:deviceSettings.habit('canvasZoom',1)});
     show('canvas');
   }
 
-  function resetView({ preserveZoom = false } = {}) {
-    if (!preserveZoom) canvasPage.setZoom(window.lecturePages.scale.initial, true);
+  function resetView({ preserveZoom = false, initialZoom } = {}) {
+    if (!preserveZoom) canvasPage.resetZoom(initialZoom);
     canvasPage.resetInput();
     rulerDrag = null;
     ruler = { ...defaultRuler };
@@ -4958,6 +5181,7 @@
 
   function setPageView(mode) {
     setPanel(null);
+    deviceSettings.save('canvasPageView',mode);
     if (deck.continuous !== (mode === 'continuous')) {
       persistVisibleCanvas();
       deck.document.pageView = mode;
@@ -5003,7 +5227,6 @@
     pagePicker.focus({ preventScroll: true });
   });
 
-  const brushSizeFeedbackMs = 1400;
   function boardStatus(message, duration = 5000) {
     const status = find('.lui-board-status');
     status.textContent = message;
@@ -5072,7 +5295,7 @@
     setPanel(null);
     const previousDrawing = drawingPreferences();
     defaultFormatDraft = { ...defaultTextFormat };
-    defaultTextFontInput.value = defaultTextFormat.font;
+    defaultTextFontInput.value = normalizeTextFont(systemFont(defaultTextFormat.font));
     defaultTextSizeInput.value = defaultTextFormat.fontSize;
     defaultTextUsePen.checked = !defaultTextFormat.color;
     defaultTextColorInput.disabled = defaultTextUsePen.checked;
@@ -5095,6 +5318,8 @@
           fontSize: clamp(Math.round(defaultTextSizeInput.valueAsNumber || 24), 1, 96),
           color: defaultTextUsePen.checked ? null : defaultTextColorInput.value
         };
+        deviceSettings.save('textFont',defaultTextFormat.font);
+        rememberDrawing();
         renderBoard(canvasSize);
         dirtyCanvases.add(inkKey());
         persistVisibleCanvas();
@@ -5205,6 +5430,7 @@
     if (updateSlot>=0 && color!==paletteColor(inkSlots[updateSlot])) {
       inkSlots[updateSlot] = color;
       renderInkPalette();
+      rememberDrawing();
       saveNotebooks();
     }
     if (onChoose) onChoose(color);
@@ -5226,6 +5452,7 @@
     if (Object.hasOwn(selectedInkSlots, selection) && selection !== lastBrush) {
       previousBrush = lastBrush;
       lastBrush = selection;
+      deviceSettings.save('canvasBrush',selection);
     }
     tool = hideRuler ? 'pen' : selection;
     if (selection === 'ruler') ruler.visible = !hideRuler;
@@ -5237,11 +5464,14 @@
 
   window.lectureStylus.bind(drawingPage, 'canvas', action => {
     if (action === 'hoverChanged') return renderInkCursor();
-    if (activeStroke || inlineTextEdit || selectionTransform || rulerDrag || canvasPage.navigating) return false;
     if (action === 'delete') {
-      if (!selectedStrokes.length) return false;
+      if (!selectedStrokes.length || inlineTextEdit || rulerDrag) return false;
+      if (activeStroke && !activeStroke.lassoOrigin) return false;
+      finishInk(false);
+      finishSelectionTransform(false);
       return deleteCanvasItems(selectedStrokes);
     }
+    if (activeStroke || inlineTextEdit || selectionTransform || rulerDrag || canvasPage.navigating) return false;
     if (action === 'copy') return copySelection();
     if (action === 'paste') {
       if (!boardClipboard.length) return false;
@@ -5274,7 +5504,7 @@
     if (width === brush.width) return;
     brush.width = width;
     renderInkCursor();
-    boardStatus(brush.label + ' · ' + width + ' px', brushSizeFeedbackMs);
+    boardStatus(brush.label + ' · ' + width + ' px', deviceSettings.number('brushReadoutMs'));
     queuePreferenceSave();
   });
 
@@ -5289,6 +5519,7 @@
       selectedInkSlots[id] = slot;
       renderInkPalette();
       if (openPanel === 'tool') paintToolPreview();
+      rememberDrawing();
       saveNotebooks();
     }
   }
@@ -5324,6 +5555,7 @@
         else format.alignment = textAlign;
         renderTextFormatButtons(defaultTextSettings, format);
       } else if (!inlineTextTools.hidden) {
+        if (textStyle === 'bold') return toggleTextBold();
         const format = inlineTextEdit || selectedTextBox();
         if (format) changeTextFormat(textStyle ? { [textStyle]: format[textStyle] !== true } : { alignment: textAlign });
         if (inlineTextEdit && event.detail) inlineTextInput.focus({ preventScroll: true });
@@ -5337,7 +5569,7 @@
     if (Object.hasOwn(eraserModes, eraseMode)) {
       settings.erase.mode = eraseMode;
       renderEraserOptions();
-      if (openPanel === 'tool') saveNotebooks();
+      if (openPanel === 'tool') rememberDrawing();
     }
     if (action === 'leave-board' && !window.lectureLinks.back()) show(boardOrigin);
     if (action === 'rename-board' || action === 'menu-rename') openBoardRename();
@@ -5368,6 +5600,7 @@
       setPanel(null);
     }
     if (action === 'context-delete') deleteCanvasItems(selectedStrokes);
+    if (action === 'context-arrange' || action === 'board-arrange') arrangeCanvasLayers();
     if (action === 'context-resize' || action === 'context-rotate') openTransformOptions(action === 'context-resize' ? 'resize' : 'rotate');
     if (action === 'context-transform-back') {
       finishSelectionTransform(false);
@@ -5585,7 +5818,7 @@
     renderInkCursor();
   });
   toolProperties.addEventListener('change', (event) => {
-    if (event.target.dataset.toolSetting) saveNotebooks();
+    if (event.target.dataset.toolSetting) rememberDrawing();
   });
 
   equationInput.addEventListener('input', () => {
@@ -5604,7 +5837,18 @@
       equationRenderVersion++;
     }
   });
-  inlineTextInput.addEventListener('input', renderInlineText);
+  inlineTextInput.addEventListener('input', captureInlineText);
+  inlineTextInput.addEventListener('compositionend', captureInlineText);
+  document.addEventListener('selectionchange', () => {
+    if (!inlineTextEdit || document.activeElement !== inlineTextInput) return;
+    inlineTextEdit.selection = richText.selection(inlineTextInput,inlineTextEdit.bold);
+    renderBoldState();
+  });
+  inlineTextInput.addEventListener('keydown', event => {
+    if (!inlineTextEdit || !window.lectureShortcuts.matches('canvas.bold',event)) return;
+    event.preventDefault();
+    if (!event.repeat) toggleTextBold(true);
+  });
   textFont.addEventListener('change', () => changeTextFormat({ font: normalizeTextFont(textFont.value) }));
   for (const input of canvasPropertyInputs.keys()) {
     input.addEventListener('input', () => queueCanvasProperty(input));
@@ -5736,7 +5980,6 @@
   window.addEventListener('openai:set_globals', (event) => restoreNotebooks(event.detail?.globals?.widgetState));
   const previewLongEdge = 1024;
   const previewRevision = 3;
-  const previewSliceMs = 8;
   const previewHairlineRatio = 180;
   const dirtyCanvases = new Set();
   function markPreviewRevision(details, size) {
@@ -5805,7 +6048,7 @@
     const ordered = [...pending.filter(s => s.tool === 'marker'), ...pending.filter(s => s.tool !== 'marker')];
     let sliceStart = performance.now();
     for (const stroke of ordered) {
-      if (performance.now() - sliceStart >= previewSliceMs) {
+      if (performance.now() - sliceStart >= deviceSettings.number('previewSliceMs')) {
         if (globalThis.scheduler?.yield) await scheduler.yield();
         else await new Promise(resolve => setTimeout(resolve));
         sliceStart = performance.now();
@@ -5842,6 +6085,21 @@
       reader.readAsDataURL(blob);
     });
   }
+  async function decodePreviewInk(encoded) {
+    const batch = window.lectureSnapshotBlocks.runSize;
+    const entries = [];
+    let start = performance.now();
+    for (let i=0; i<encoded.length; i+=batch) {
+      entries.push(...decodeStrokes(encoded.slice(i,i+batch)));
+      if (performance.now()-start >= deviceSettings.number('previewSliceMs')) {
+        if (globalThis.scheduler?.yield) await scheduler.yield();
+        else await new Promise(resolve=>setTimeout(resolve));
+        start = performance.now();
+      }
+    }
+    return entries;
+  }
+
   async function savedPreview(details, id) {
     if (!details) details = {};
     if (details.previewSize) {
@@ -5849,7 +6107,7 @@
       const encoded = savedBoardInk.get(id) || [];
       // Read the committed snapshot, even when the editor has already started the next stroke.
       return window.lecturePreviews.copy('canvas-page/' + id, previewVersion, async () => {
-        const entries = decodeStrokes(encoded);
+        const entries = await decodePreviewInk(encoded);
         await Promise.all([background?.asset, ...entries.map(s => s.asset)].filter(Boolean).map(key => boardImages.get(key)?.ready));
         return canvasPreview({paper, paperColor, page, background}, entries, previewSize);
       });
@@ -5871,11 +6129,11 @@
     }).catch(() => details.thumbnail);
   }
 
-  const canvasSaveDelayMs = window.lecturePreviews.editorIdleMs;
   let preferenceTimer;
   function queuePreferenceSave() {
+    rememberDrawing();
     clearTimeout(preferenceTimer);
-    preferenceTimer = setTimeout(flushPreferenceSave, canvasSaveDelayMs);
+    preferenceTimer = setTimeout(flushPreferenceSave, deviceSettings.number('canvasSaveMs'));
   }
   function flushPreferenceSave() {
     if (!preferenceTimer) return;
@@ -5892,12 +6150,14 @@
     canvasSaveTimer = setTimeout(() => {
       canvasSaveTimer = undefined;
       if (screen !== 'canvas' || key !== inkKey()) return;
-      if (activeStroke || selectionTransform || inlineTextEdit) {
-        nextCanvasSaveAt = performance.now() + canvasSaveDelayMs;
+      if (selectionTransform || inlineTextEdit) {
+        nextCanvasSaveAt = performance.now() + deviceSettings.number('canvasSaveMs');
         queueCanvasSave(key);
         return;
       }
-      persistVisibleCanvas();
+      // Wet ink is separate from boardInk. Save completed strokes even if
+      // the pen is already down again, without finishing its current path.
+      saveCompletedInk();
     }, Math.max(0,nextCanvasSaveAt-performance.now()));
   }
   function persistVisibleCanvas() {
@@ -5905,10 +6165,13 @@
     canvasSaveTimer = undefined;
     finishInlineText();
     finishInk();
+    return saveCompletedInk();
+  }
+  function saveCompletedInk() {
     if (isDraft() || screen !== 'canvas') return;
     const id = inkKey();
     if (!dirtyCanvases.delete(id)) return libraryWrite;
-    nextCanvasSaveAt = performance.now() + canvasSaveDelayMs;
+    nextCanvasSaveAt = performance.now() + deviceSettings.number('canvasSaveMs');
     return persistCanvasPage(deck.documentId, deck.current, id, { width: world.clientWidth, height: world.clientHeight });
   }
   function persistCanvasPage(documentId, details, id, size) {
@@ -5925,7 +6188,7 @@
       if (result.persisted) {
         window.lectureWorkspace.documents.saved({kind: 'canvas', id: documentId}, id);
         window.lecturePreviews.schedule('canvas-page/' + id, async current => {
-          if (!current() || deletedPages.has(details) || details.previewVersion !== version) return;
+          if (!current() || deletedPages.has(details) || details.previewVersion !== version || dirtyCanvases.has(id)) return;
           await savedPreview(details, id);
         });
       } else dirtyCanvases.add(id);
@@ -5936,6 +6199,7 @@
     if (document.hidden && screen === 'canvas' && !isDraft()) leaveCanvas();
   });
   function leaveCanvas() {
+    deviceSettings.save('canvasZoom',canvasPage.zoom);
     if (viewportJob) { stopViewportJob(); rasterKey = null; retainedInk = null; }
     persistVisibleCanvas();
     flushPreferenceSave();
@@ -6109,8 +6373,8 @@
       const originScope = window.lectureCatalog.scope;
       const name = 'Untitled canvas';
       const notebook = makeNotebook('notebook-' + crypto.randomUUID(), name);
-      const details = { name, paper: 'blank', createdAt: Date.now() };
-      markPreviewRevision(details, paperResolution(null, root.clientWidth, root.clientHeight));
+      const details = { name, ...deviceSettings.paper('canvas'), pageView:deviceSettings.habit('canvasPageView','single'), createdAt: Date.now() };
+      markPreviewRevision(details, paperResolution(details.page, root.clientWidth, root.clientHeight));
       notebook.details = { 1: details };
       if (folderId) await window.lectureGroups.assign('canvas', notebook.id + '/1', folderId);
       notebooks.push(notebook);

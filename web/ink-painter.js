@@ -131,21 +131,24 @@ function createInkPainter(createCanvas, paletteColor) {
     }
   }
 
-  function brushTaper(stroke, size) {
-    const distances = [0];
-    const points = stroke.points;
-    for (let i = 1; i < points.length; i++) {
+  const taperLength = width => width * 1.35;
+  function extendDistances(points, size, distances) {
+    for (let i = distances.length; i < points.length; i++) {
       distances.push(distances.at(-1) + Math.hypot((points[i].x - points[i - 1].x) * size.width, (points[i].y - points[i - 1].y) * size.height));
     }
+    return distances;
+  }
+  function brushTaper(stroke, size, distances = extendDistances(stroke.points, size, [0]), first = 0, last = stroke.points.length - 1) {
+    const points = stroke.points;
     const end = distances.at(-1);
-    const span = Math.min(stroke.width * 1.35, end / 3);
-    if (!span) return points;
+    const span = Math.min(taperLength(stroke.width), end / 3);
+    if (!span) return points.slice(first, last + 1);
     const stops = [span / 2, span, end - span, end - span / 2];
     const taperAt = (point, at) => ({
       ...point, pressure: point.pressure * (.08 + .92 * Math.min(1, Math.min(at, end - at) / span) ** .8)
     });
-    const tapered = [taperAt(points[0], 0)];
-    for (let i = 1; i < points.length; i++) {
+    const tapered = [taperAt(points[first], distances[first])];
+    for (let i = first + 1; i <= last; i++) {
       const from = points[i - 1], to = points[i];
       for (const at of stops) {
         if (at <= distances[i - 1] || at >= distances[i]) continue;
@@ -159,6 +162,57 @@ function createInkPainter(createCanvas, paletteColor) {
       tapered.push(taperAt(to, distances[i]));
     }
     return tapered;
+  }
+
+  // Only the last taper length can change after the start taper settles.
+  // Restore its underlay on crossings, then extend the permanent prefix.
+  function liveBrush(stroke, context, size, dark) {
+    const distances = [0], points = stroke.points;
+    const span = taperLength(stroke.width);
+    const patch = createCanvas();
+    const underlay = patch.getContext('2d');
+    let saved, first = 0, started = false;
+    function draw(last, dot) {
+      const range = brushTaper(stroke, size, distances, first, last);
+      let from = projectInkPoint(range[0], size);
+      if (dot) paintBrushSegment(context, from, from, stroke);
+      for (let i = 1; i < range.length; i++) {
+        const to = projectInkPoint(range[i], size);
+        paintBrushSegment(context, from, to, stroke);
+        from = to;
+      }
+    }
+    return () => {
+      extendDistances(points, size, distances);
+      const end = distances.at(-1);
+      setInkStyle(stroke, context, dark);
+      if (!started) context.clearRect(0, 0, size.width, size.height);
+      else if (saved) {
+        const {x,y,w,h} = saved;
+        context.save();
+        context.resetTransform();
+        context.clearRect(x,y,w,h);
+        context.drawImage(patch,0,0,w,h,x,y,w,h);
+        context.restore();
+      }
+      if (end < 3 * span) return draw(points.length - 1, true);
+      let last = first;
+      while (distances[last + 1] <= end - span) last++;
+      if (!started || last > first) draw(last, !started);
+      first = last;
+      started = true;
+      // Include the segment straddling the taper boundary, even for sparse input.
+      const {x,y,width:w,height:h} = rasterBounds(context, size, points.slice(first), stroke.width);
+      saved = null;
+      if (w > 0 && h > 0) {
+        if (patch.width < w) patch.width = w;
+        if (patch.height < h) patch.height = h;
+        underlay.clearRect(0,0,w,h);
+        underlay.drawImage(context.canvas,x,y,w,h,0,0,w,h);
+        saved = {x,y,w,h};
+      }
+      draw(points.length - 1, false);
+    };
   }
 
   function paintSegments(stroke, context, size, dark) {
@@ -176,21 +230,23 @@ function createInkPainter(createCanvas, paletteColor) {
   // Includes the diagonal radius of the widest tilted pencil stamp.
   const inkNibPadding = 2.25;
 
+  function rasterBounds(context, size, points, nibWidth) {
+    const {canvas} = context;
+    if (!points?.length) return {x:0,y:0,width:canvas.width,height:canvas.height};
+    const bounds = pointBounds(points);
+    const transform = context.getTransform();
+    const pad = nibWidth * inkNibPadding;
+    const fringe = 2; // Antialiasing in device pixels.
+    const x = Math.max(0, Math.floor((bounds.left * size.width - pad) * transform.a + transform.e) - fringe);
+    const y = Math.max(0, Math.floor((bounds.top * size.height - pad) * transform.d + transform.f) - fringe);
+    const right = Math.min(canvas.width, Math.ceil((bounds.right * size.width + pad) * transform.a + transform.e) + fringe);
+    const bottom = Math.min(canvas.height, Math.ceil((bounds.bottom * size.height + pad) * transform.d + transform.f) + fringe);
+    return {x,y,width:right-x,height:bottom-y};
+  }
+
   function composite(stroke, layer, scratch, size) {
-    // Scratch and destination share the viewport transform. Only composite pixels
-    // the stroke could cover, including a tilted pencil nib and antialiasing.
     const canvas = scratch.canvas;
-    let x = 0, y = 0, right = canvas.width, bottom = canvas.height;
-    if (!stroke.object && stroke.points.length) {
-      const bounds = pointBounds(stroke.points);
-      const transform = scratch.getTransform();
-      const pad = stroke.width * inkNibPadding;
-      x = Math.max(0, Math.floor((bounds.left * size.width - pad) * transform.a + transform.e) - 2);
-      y = Math.max(0, Math.floor((bounds.top * size.height - pad) * transform.d + transform.f) - 2);
-      right = Math.min(right, Math.ceil((bounds.right * size.width + pad) * transform.a + transform.e) + 2);
-      bottom = Math.min(bottom, Math.ceil((bounds.bottom * size.height + pad) * transform.d + transform.f) + 2);
-    }
-    const width = right - x, height = bottom - y;
+    const {x,y,width,height} = rasterBounds(scratch, size, stroke.object ? null : stroke.points, stroke.width);
     if (width <= 0 || height <= 0) return;
     layer.save();
     layer.resetTransform();
@@ -214,6 +270,6 @@ function createInkPainter(createCanvas, paletteColor) {
     }
     return { left, right, top, bottom, width: right - left, height: bottom - top };
   }
-  return {paintSegments, drawProjectedSegment, setInkStyle, projectInkPoint, composite, pointBounds,
+  return {liveBrush, paintSegments, drawProjectedSegment, setInkStyle, projectInkPoint, composite, pointBounds,
     inkNibPadding, brushTaper, pressureCurves, pencilGrades};
 }

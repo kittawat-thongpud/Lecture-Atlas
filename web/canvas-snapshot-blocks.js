@@ -26,6 +26,61 @@ globalThis.lectureSnapshotBlocks = (() => {
     }
     return blocks.join('');
   }
+  // Encoded strokes are immutable snapshots. Reuse serialized runs only
+  // while every record still matches (undo, erase and reordering can replace them).
+  const runSize = 32;
+  const runs = new WeakMap();
+  const images = new Map();
+  function capture({notebooks, ink, drawing}, media, budgetMs) {
+    // Capture mutable metadata before entering the asynchronous write queue.
+    const header = '{"notebooks":' + JSON.stringify(notebooks) + ',"ink":[';
+    const footer = '],"drawing":' + JSON.stringify(drawing);
+    return async () => {
+      const values = [header];
+      let start = performance.now();
+      for (const [index,[id,entries]] of ink.entries()) {
+        values.push((index ? ',' : '') + '[' + JSON.stringify(id) + ',[');
+        for (let i=0; i<entries.length; i+=runSize) {
+          const count = Math.min(entries.length-i,runSize);
+          const first = entries[i];
+          let run = runs.get(first);
+          if (!run || run.records.length !== count || !run.records.every((item,j)=>item === entries[i+j])) {
+            const records = entries.slice(i,i+count);
+            const json = JSON.stringify(records).slice(1,-1);
+            run = {records,parts:split(json)};
+            if (first && typeof first === 'object') runs.set(first,run);
+          }
+          if (i) values.push(',');
+          for (const part of run.parts) values.push(part);
+          if (performance.now()-start >= budgetMs) {
+            if (globalThis.scheduler?.yield) await scheduler.yield();
+            else await new Promise(resolve=>setTimeout(resolve));
+            start = performance.now();
+          }
+        }
+        values.push(']]');
+      }
+      values.push(footer);
+      const widgetJson = () => values.join('') + '}';
+      const local = values.slice();
+      // A photograph or PDF background is often much larger than the ink.
+      // Keep only image chunks still referenced by this revision.
+      const active = new Set(media.map(([id])=>id));
+      for (const id of images.keys()) if (!active.has(id)) images.delete(id);
+      if (media.length) {
+        local.push(',"media":[');
+        for (const [i,pair] of media.entries()) {
+          const [id,data] = pair;
+          if (i) local.push(',');
+          if (images.get(id)?.data !== data) images.set(id,{data,parts:split(JSON.stringify(pair))});
+          for (const part of images.get(id).parts) local.push(part);
+        }
+        local.push(']');
+      }
+      local.push('}');
+      return {local,widgetJson};
+    };
+  }
   const key = index => prefix + String(index).padStart(8,'0');
-  return {format, prefix, key, split, join};
+  return {format, prefix, key, split, join, capture, runSize};
 })();

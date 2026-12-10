@@ -13,7 +13,7 @@
   let view = null;
   let pdfCleanup = null;
   let htmlTimer;
-  const htmlPreviewDelayMs = 220;
+  const preferences = window.lectureDeviceSettings;
 
   function element(tag, attrs = {}, text) {
     const node = document.createElement(tag);
@@ -335,7 +335,7 @@
       const doc = pending.get(id) || await read('documents', id);
       if (ticket !== revision) return;
       if (!doc || doc.kind !== kind) throw Error('Document unavailable');
-      edit({ ...doc, tags: [...doc.tags] }, origin, undefined, undefined, at.zoom || 1, at);
+      edit({ ...doc, tags: [...doc.tags] }, origin, undefined, undefined, at.zoom || (kind === 'pdf' ? preferences.habit('pdfZoom',1) : 1), at);
     } catch {
       if (ticket === revision) failed('Couldn’t open this document.', kind);
     }
@@ -460,6 +460,7 @@
       setupPdf(doc, pdf, ticket, at, zoom);
       screen().append(window.lectureUI.zoomControls(zoom, value => {
         zoom = value;
+        preferences.save('pdfZoom',value);
         screen().querySelector('.lm-pdf').style.setProperty('--editor-zoom', value);
       }));
     } else {
@@ -564,7 +565,7 @@
       refreshNoteTools?.();
       if (preview) {
         clearTimeout(htmlTimer);
-        htmlTimer = setTimeout(reloadPreview, htmlPreviewDelayMs);
+        htmlTimer = setTimeout(reloadPreview, preferences.number('htmlPreviewMs'));
       }
     });
     screen().append(panel);
@@ -679,7 +680,6 @@
   const pendingThumbnails = new Map();
   // Thumbnail jobs run serially. Reuse the parsed file while neighboring pages are requested.
   let thumbnailDocument, thumbnailIdle;
-  const thumbnailIdleMs = 1500;
   async function releaseThumbnailDocument() {
     const previous = thumbnailDocument;
     thumbnailDocument = null;
@@ -722,7 +722,7 @@
           tx.onabort = () => reject(tx.error);
         });
         return image;
-      } finally { thumbnailIdle = setTimeout(() => releaseThumbnailDocument().catch(() => {}), thumbnailIdleMs); }
+      } finally { thumbnailIdle = setTimeout(() => releaseThumbnailDocument().catch(() => {}), preferences.number('documentThumbnailMs')); }
     });
     pendingThumbnails.set(key, job);
     thumbnailQueue = job.catch(() => {}).finally(() => pendingThumbnails.delete(key));

@@ -2,20 +2,19 @@
 #lecture-app-ui .lb-workspace { display: flex; flex-direction: column; min-width: 0; gap: 10px; padding: 14px clamp(12px, 3vw, 34px) 16px; }
 #lecture-app-ui .lb-head, #lecture-app-ui .lb-properties, #lecture-app-ui .lb-picker-head { display: flex; gap: 10px; align-items: center; }
 #lecture-app-ui .lb-head .lm-title { font-family: inherit; }
-#lecture-app-ui .lb-head .lb-back { width: 44px; flex: none; border: 1px solid var(--line); background: var(--chrome); }
+#lecture-app-ui .lb-head .lb-back { width: 44px; flex: none; border: var(--control-border, 1px) solid var(--line); background: var(--chrome); }
 #lecture-app-ui .lb-properties { justify-content: space-between; flex-wrap: wrap; gap: 5px; }
 #lecture-app-ui .lb-tools { display: flex; gap: 3px; align-items: center; }
 #lecture-app-ui .lb-tools .lui-quiet { min-height: 44px; }
 #lecture-app-ui .lb-tools button:disabled { opacity: .45; cursor: default; }
-#lecture-app-ui .lb-viewport { height: max(300px, calc(100dvh - 225px)); overflow: clip; touch-action: none; position: relative; isolation: isolate; background: var(--desk); border: 1px solid var(--line); border-radius: 16px; overscroll-behavior: contain; }
+#lecture-app-ui .lb-viewport { height: max(300px, calc(100dvh - 225px)); overflow: clip; touch-action: none; position: relative; isolation: isolate; background: var(--desk); border: var(--control-border, 1px) solid var(--line); border-radius: 16px; overscroll-behavior: contain; }
 #lecture-app-ui .lb-world { position: absolute; transform-origin: top left; }
 #lecture-app-ui .lb-paper { position: absolute; inset: 0 auto auto 0; background-color: var(--sheet-color,var(--paper)); pointer-events: none; }
 #lecture-app-ui .lb-hint { position: absolute; top: 30px; left: 24px; max-width: min(240px, 60vw); color: var(--muted); }
 #lecture-app-ui .lb-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #lecture-app-ui .lb-links line { stroke: var(--brand-line); stroke-width: 3; stroke-linecap: round; }
-#lecture-app-ui .lb-node { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: stretch; padding: 10px; gap: 8px; width: var(--lb-node-width); height: var(--lb-node-height); overflow: hidden; text-align: start; background: var(--paper); border: 1px solid var(--line); border-radius: 13px; box-shadow: 0 3px 10px var(--shadow); cursor: grab; touch-action: none; user-select: none; }
+#lecture-app-ui .lb-node { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: stretch; padding: 10px; gap: 8px; width: var(--lb-node-width); height: var(--lb-node-height); overflow: hidden; text-align: start; background: var(--paper); border: var(--control-border, 1px) solid var(--line); border-radius: 13px; box-shadow: 0 3px 10px var(--shadow); cursor: grab; touch-action: none; user-select: none; }
 #lecture-app-ui .lb-node:active { cursor: grabbing; }
-#lecture-app-ui .lb-node.lb-selected { z-index: 1; }
 #lecture-app-ui .lb-map-preview { position: absolute; inset: 0; width: 100%; height: 100%; }
 #lecture-app-ui .lb-map-preview line { stroke: var(--brand-line); stroke-width: 3; stroke-linecap: round; }
 #lecture-app-ui .lb-map-preview .lb-node { position: relative; cursor: default; box-shadow: none; }
@@ -39,7 +38,7 @@
 #lecture-app-ui.lui-source-focus :is(main[data-screen="mini"], main[data-screen="canvas"]):not([hidden]) {
   position: fixed; left: clamp(9px, 3vw, 42px); right: clamp(9px, 3vw, 42px); top: clamp(20px, 5vh, 52px); bottom: clamp(14px, 4vh, 44px);
   z-index: 102; width: auto; height: auto; min-height: 0; margin: 0; background: var(--main);
-  border: 1px solid var(--line); border-radius: 17px; box-shadow: 0 16px 60px #0005;
+  border: var(--control-border, 1px) solid var(--line); border-radius: 17px; box-shadow: 0 16px 60px #0005;
 }
 #lecture-app-ui.lui-source-focus main[data-screen="mini"] { overflow: clip; }
 #lecture-app-ui.lui-source-focus main[data-screen="canvas"] { position: fixed; overflow: hidden; background: var(--paper); }

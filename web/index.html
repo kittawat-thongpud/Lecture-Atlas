@@ -84,6 +84,7 @@
         <nav class="settings-categories" aria-label="Settings categories">
           <button type="button" class="settings-section" data-settings-section="appearance" aria-controls="appearance-options" aria-pressed="true" aria-label="Appearance" title="Appearance"><span data-art="palette" aria-hidden="true"></span><span>Appearance</span></button>
           <button type="button" class="settings-section" data-settings-section="recognition" aria-controls="recognition-options" aria-pressed="false" aria-label="Shape recognition" title="Shape recognition"><span data-art="lasso" aria-hidden="true"></span><span>Shape recognition</span></button>
+          <button type="button" class="settings-section" data-settings-section="device" aria-controls="device-options" aria-pressed="false" aria-label="Editor preferences" title="Editor preferences"><span data-art="settings" aria-hidden="true"></span><span>Editor preferences</span></button>
           <button type="button" class="settings-section" data-settings-section="shortcuts" aria-controls="shortcut-options" aria-pressed="false" aria-label="Shortcuts" title="Shortcuts"><span data-art="settings" aria-hidden="true"></span><span>Shortcuts</span></button>
         </nav>
       </aside>
@@ -117,6 +118,7 @@
           <div class="lui-similarity-row"><input id="recognition-similarity" type="range" min="65" max="100" step="1"><output for="recognition-similarity"></output></div>
           <button type="button" class="lui-quiet" id="recognition-default">Reset this shape</button>
         </div>
+        <div id="device-options" hidden></div>
         <div id="shortcut-options" hidden>
           <div class="shortcut-filters">
             <div class="shortcut-devices" role="group" aria-label="Input device">
@@ -183,7 +185,7 @@
         <div class="lui-text-tags" aria-label="Tags on this page"></div>
         <canvas class="lui-live-ink" aria-hidden="true"></canvas>
         <div class="lui-inline-text" hidden>
-          <textarea aria-label="Canvas text box" placeholder="Type here…" rows="1" maxlength="1500" spellcheck="false"></textarea>
+          <div contenteditable="plaintext-only" role="textbox" aria-label="Canvas text box" aria-multiline="true" data-placeholder="Type here…" spellcheck="false"></div>
         </div>
         <div class="lui-ruler-overlay" role="group" aria-label="Ruler" hidden>
           <button type="button" class="lui-ruler-body" data-ruler-control="move" aria-label="Move ruler"></button>
@@ -206,7 +208,7 @@
         <input id="lui-text-color" type="color" value="#20202a" aria-label="Text color" title="Text color">
         <div class="lui-text-options">
           <div class="lui-text-control-group" role="group" aria-label="Text emphasis">
-            <button type="button" data-text-style="bold" aria-label="Bold" aria-pressed="false" title="Bold"><b aria-hidden="true">B</b></button>
+            <button type="button" data-text-style="bold" data-shortcut-hint="canvas.bold" aria-label="Bold" aria-pressed="false" title="Bold"><b aria-hidden="true">B</b></button>
             <button type="button" data-text-style="italic" aria-label="Italic" aria-pressed="false" title="Italic"><i aria-hidden="true">I</i></button>
             <button type="button" data-text-style="underline" aria-label="Underline" aria-pressed="false" title="Underline"><span aria-hidden="true">U</span></button>
           </div>
@@ -262,6 +264,7 @@
           <span class="lui-action-art" data-art="add" aria-hidden="true"></span>
           Insert
         </button>
+        <button type="button" class="lui-icon-button" data-action="board-arrange" aria-label="Layer order" data-tooltip="Layer order" hidden><span class="lui-action-art" data-art="shape" aria-hidden="true"></span></button>
         <button type="button" class="lui-icon-button lui-more" data-action="board-menu" aria-expanded="false" aria-controls="lui-board-menu" aria-label="Canvas menu" data-tooltip="Canvas menu"><span class="lui-action-art" data-art="more" aria-hidden="true"></span></button>
         <section id="lui-board-menu" class="lui-board-menu" aria-label="Canvas menu" hidden>
           <button type="button" class="lui-quiet" data-action="board-config"><span data-art="settings" aria-hidden="true"></span>Configuration</button>
@@ -305,6 +308,7 @@
         <button type="button" data-action="context-paste" data-shortcut-hint="canvas.paste"><span class="lui-action-art" data-art="paste" aria-hidden="true"></span>Paste<kbd aria-hidden="true"></kbd></button>
         <button type="button" data-action="context-resize" aria-expanded="false"><span class="lui-action-art" data-art="resize" aria-hidden="true"></span>Resize<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
         <button type="button" data-action="context-rotate" aria-expanded="false"><span class="lui-action-art" data-art="rotate" aria-hidden="true"></span>Rotate<span class="lui-action-art lui-context-chevron" data-art="next" aria-hidden="true"></span></button>
+        <button type="button" data-action="context-arrange" hidden><span class="lui-action-art" data-art="shape" aria-hidden="true"></span>Layer order</button>
         <button type="button" data-action="context-properties" hidden><span data-art="settings" aria-hidden="true"></span>Properties</button>
         <button type="button" data-action="context-delete" data-shortcut-hint="canvas.delete" hidden><span class="lui-action-art" data-art="trash" aria-hidden="true"></span>Delete<kbd aria-hidden="true"></kbd></button>
         <hr>
@@ -602,6 +606,7 @@
   </dialog>
   <span class="lui-sr" aria-live="polite"></span>
 </div>
+<script src="device-settings.js"></script>
 <script src="shortcuts.js"></script>
 <script src="panels.js"></script>
 <script src="stylus.js"></script>
@@ -630,6 +635,9 @@
 <script src="ink-painter.js"></script>
 <script src="ink-replay-cache.js"></script>
 <script src="ink-viewport-renderer.js"></script>
+<script src="layer-order.js"></script>
+<script src="shape-controls.js"></script>
+<script src="canvas-text.js"></script>
 <script src="image-input.js"></script>
 <script src="image-adjustment.js"></script>
 <script src="handwriting-text.js"></script>

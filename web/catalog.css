@@ -34,7 +34,7 @@
 #lecture-app-ui .lc-tool { position: relative; min-width: 0; }
 #lecture-app-ui .lc-tool-button {
   width: 100%; height: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 15px;
-  padding: 18px clamp(14px,2vw,24px); min-height: 84px; text-align: start; border: 1px solid var(--line);
+  padding: 18px clamp(14px,2vw,24px); min-height: 84px; text-align: start; border: var(--control-border, 1px) solid var(--line);
   border-radius: 13px; background: var(--paper); box-shadow: 0 2px 5px var(--shadow);
 }
 #lecture-app-ui .lc-tool-button:is(:hover,[aria-expanded="true"]) { border-color: var(--brand-line); }
@@ -55,7 +55,7 @@
 #lecture-app-ui .lc-upload-icon i { font: 750 24px/1 system-ui; color: light-dark(#ad5526,#ffc096); transform: translateY(-4px); }
 #lecture-app-ui .lc-options {
   position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; width: min(100%, 330px); min-width: min(210px,88vw);
-  border: 1px solid var(--line); border-radius: 12px; padding: 5px; background: var(--paper); box-shadow: 0 8px 24px var(--shadow);
+  border: var(--control-border, 1px) solid var(--line); border-radius: 12px; padding: 5px; background: var(--paper); box-shadow: 0 8px 24px var(--shadow);
 }
 #lecture-app-ui .lc-option { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; border-radius: 7px; padding: 6px 11px; text-align: start; }
 #lecture-app-ui .lc-option:is(:hover,:focus-visible) { background: var(--brand-wash); color: var(--brand); }
@@ -75,7 +75,7 @@
 #lecture-app-ui .lc-heading h1 { overflow-wrap: anywhere; }
 #lecture-app-ui .lc-create .lc-create-label { font-size: inherit; line-height: inherit; }
 #lecture-app-ui .lc-actions { gap: 8px; flex-wrap: wrap; }
-#lecture-app-ui .lc-new-group { border: 1px solid var(--line); background: var(--paper); gap: 9px; color: var(--ink); }
+#lecture-app-ui .lc-new-group { border: var(--control-border, 1px) solid var(--line); background: var(--paper); gap: 9px; color: var(--ink); }
 #lecture-app-ui .lc-parent { margin: -12px 0 10px; padding-inline: 0 10px; color: var(--brand); }
 #lecture-app-ui .lc-parent span:first-child { font-size: 1.6rem; font-weight: 400; line-height: 1; }
 #lecture-app-ui .lc-folder-icon {
@@ -92,7 +92,7 @@
   background: linear-gradient(155deg,#ffdd73,#f2b02c); box-shadow: inset 0 1px #ffebaf;
 }
 #lecture-app-ui .lc-search {
-  display: flex; align-items: center; gap: 12px; width: 100%; border: 1px solid var(--line);
+  display: flex; align-items: center; gap: 12px; width: 100%; border: var(--control-border, 1px) solid var(--line);
   background: var(--paper); border-radius: 13px; padding: 0 16px; color: var(--muted);
 }
 #lecture-app-ui .lc-search:focus-within { outline: 2px solid var(--brand-line); outline-offset: 2px; }
@@ -114,7 +114,7 @@
 }
 #lecture-app-ui .lc-empty { border: 1px dashed var(--line); border-radius: 12px; padding: 17px; color: var(--muted); }
 #lecture-app-ui :is(.lc-doc,.lf-card) {
-  min-width: 0; position: relative; border: 1px solid var(--line); border-radius: 15px;
+  min-width: 0; position: relative; border: var(--control-border, 1px) solid var(--line); border-radius: 15px;
   background: var(--paper); box-shadow: 0 2px 5px var(--shadow);
 }
 #lecture-app-ui :is(.lc-doc,.lf-card):is(:hover,:focus-within) { border-color: var(--brand-line); }
@@ -135,7 +135,7 @@
 #lecture-app-ui [data-item-kind="map"] { --tile-bg: light-dark(#eeeaf6,#35313e); }
 #lecture-app-ui [data-item-kind="map"] .lc-tile-preview { background-image: radial-gradient(var(--brand-line) .7px, transparent .7px); background-size: 13px 13px; }
 #lecture-app-ui .lc-type-art { width: 50%; aspect-ratio: 1; --art-size: 84%; }
-#lecture-app-ui .lc-doc .lc-enlarge { position: absolute; top: 6px; right: 6px; width: 38px; height: 38px; border: 1px solid var(--line); background: var(--chrome); }
+#lecture-app-ui .lc-doc .lc-enlarge { position: absolute; top: 6px; right: 6px; width: 38px; height: 38px; border: var(--control-border, 1px) solid var(--line); background: var(--chrome); }
 @media (hover:hover) {
   #lecture-app-ui .lc-doc:not(:hover):not(:focus-within) .lc-enlarge { opacity: 0; }
 }
@@ -145,7 +145,7 @@
 #lecture-app-ui .lc-expanded-head button { margin-left: auto; }
 #lecture-app-ui .lc-has-content .lc-type-art {
   position: absolute; bottom: 7px; right: 7px; width: 28px; height: 28px; --art-size: 76%; border-radius: 8px;
-  background: var(--paper); border: 1px solid var(--line); box-shadow: 0 1px 3px var(--shadow);
+  background: var(--paper); border: var(--control-border, 1px) solid var(--line); box-shadow: 0 1px 3px var(--shadow);
 }
 #lecture-app-ui .lc-tile-preview > :is(.lc-thumbnail,canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #lecture-app-ui .lc-tile-preview > .lb-html { position: absolute; inset: 0; width: 200%; height: 200%; border: 0; background: white; transform: scale(.5); transform-origin: top left; color-scheme: light; }
@@ -197,7 +197,7 @@
 #lecture-app-ui .lf-title { text-align: start; font: inherit; letter-spacing: inherit; overflow-wrap: anywhere; }
 #lecture-app-ui .lc-heading { gap: 4px; }
 #lecture-app-ui :is(.lf-card-gear,.lf-card-rename) { position: absolute; width: 40px; height: 40px; border-radius: 11px; }
-#lecture-app-ui .lf-card-gear { right: 6px; top: 6px; background: var(--paper); border: 1px solid var(--line); }
+#lecture-app-ui .lf-card-gear { right: 6px; top: 6px; background: var(--paper); border: var(--control-border, 1px) solid var(--line); }
 #lecture-app-ui .lf-card-rename { right: 2px; bottom: 7px; }
 #lecture-app-ui .lc-page {
   --drag-source: light-dark(#6593ed,#91b5ff);
@@ -239,7 +239,7 @@
   #lecture-app-ui .lc-cover .lc-folder-icon, #lecture-app-ui :is(.lc-doc,.lf-card,.lc-path [data-destination])::after { transition: none; }
 }
 #lecture-app-ui .lf-appearance { width: min(430px,calc(100% - 24px)); }
-#lecture-app-ui .lf-tabs { display: flex; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--desk); }
+#lecture-app-ui .lf-tabs { display: flex; padding: 3px; border: var(--control-border, 1px) solid var(--line); border-radius: 12px; background: var(--desk); }
 #lecture-app-ui .lf-tabs button { flex: 1; min-height: 42px; color: var(--muted); font-weight: 600; border-radius: 9px; }
 #lecture-app-ui .lf-tabs button[aria-pressed="true"] { background: var(--paper); color: var(--brand); }
 #lecture-app-ui .lf-preview { display: grid; place-items: center; border-radius: 12px; min-height: 110px; background: var(--library-cover) center / cover no-repeat; }

@@ -1,7 +1,9 @@
 package com.lectureboard.workspace
 
 import android.content.Context
+import android.hardware.input.InputManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.InputDevice
@@ -30,6 +32,13 @@ internal class StylusInput(context: Context) {
     private var lastTime = 0L
     private var lastWasKey = false
     private val main = Handler(Looper.getMainLooper())
+    private val inputManager = context.getSystemService(InputManager::class.java)
+    private var reportedPen: Boolean? = null
+    private val devices = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = reportPen()
+        override fun onInputDeviceChanged(deviceId: Int) = reportPen()
+        override fun onInputDeviceRemoved(deviceId: Int) = reportPen()
+    }
     private var pendingDevice: Int? = null
     private var primaryTime = 0L
     private val singlePress = Runnable {
@@ -44,12 +53,14 @@ internal class StylusInput(context: Context) {
         disconnect()
         val (local, remote) = webView.createWebMessageChannel()
         port = local
+        reportedPen = null
         local.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {
                 if (port !== this@StylusInput.port) return
                 val next = message.data?.takeIf { it == "canvas" || it == "pdf" || it == "penTest" }
                 if (editor != next) cancelSingle()
                 editor = next
+                reportPen()
                 sync()
             }
         })
@@ -64,8 +75,26 @@ internal class StylusInput(context: Context) {
     }
 
     fun resume(active: Boolean) {
+        if (resumed != active) {
+            if (active) inputManager.registerInputDeviceListener(devices, main)
+            else inputManager.unregisterInputDeviceListener(devices)
+        }
         resumed = active
+        if (active) reportPen()
         sync()
+    }
+
+    private fun reportPen() {
+        if (!resumed || port == null) return
+        val connected = inputManager.inputDeviceIds.any { id ->
+            val device = inputManager.getInputDevice(id)
+            device != null && !device.isVirtual &&
+                (device.supportsSource(InputDevice.SOURCE_BLUETOOTH_STYLUS) ||
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && device.isExternal && device.supportsSource(InputDevice.SOURCE_STYLUS))
+        }
+        if (reportedPen == connected) return
+        reportedPen = connected
+        send(if (connected) "pen:connected" else "pen:disconnected")
     }
 
     private fun sync() {

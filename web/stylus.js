@@ -3,7 +3,7 @@
   'use strict';
   const editors = new Map();
   let port, lastScope;
-  let rotation = null, preview = true;
+  let rotation = null, preview = true, connected = false;
   function activeEditor(event) {
     if (document.hidden) return;
     for (const [element, editor] of editors) {
@@ -23,7 +23,10 @@
   function refreshHover() { activeEditor()?.handle('hoverChanged'); }
   function receive(message) {
     if (typeof message !== 'string') return;
-    if (message.startsWith('penService:')) {
+    if (message === 'pen:connected' || message === 'pen:disconnected') {
+      connected = message === 'pen:connected';
+      document.dispatchEvent(new CustomEvent('lecture-pen-device', {detail:connected}));
+    } else if (message.startsWith('penService:')) {
       if (window.lectureShortcuts.testActive()) window.lectureShortcuts.receivePenTest(message);
     } else if (message.startsWith('rotation:')) {
       const degrees = Number(message.slice('rotation:'.length));
@@ -73,6 +76,7 @@
     },
     sync,
     get preview() { return preview; },
+    get connected() { return connected; },
     rotation(event) {
       return event?.pointerType === 'pen' ? rotation ?? event.twist ?? 0 : 0;
     }

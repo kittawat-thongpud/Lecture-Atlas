@@ -1289,7 +1289,7 @@ test('an idle Canvas saves the first finished stroke and coalesces the rest of a
     };
     const write=lectureCanvasStorage.write;
     lectureCanvasStorage.write=function(json){
-      savedStrokeCounts.push(JSON.parse(json).ink[0][1].length);
+      savedStrokeCounts.push(JSON.parse(Array.isArray(json) ? json.join('') : json).ink[0][1].length);
       return write.call(this,json);
     };
   });
@@ -1451,7 +1451,7 @@ test('Canvas keyboard operations copy across pages and delete with both shortcut
   await textField.fill('Text');
   await textField.press('End');
   await textField.press('Backspace');
-  assert.equal(await textField.inputValue(),'Tex');
+  assert.equal(await textField.innerText(),'Tex');
 });
 
 test('Canvas pages can drag, duplicate and rename while retaining linked page IDs', async t => {
@@ -1572,4 +1572,318 @@ test('Text tags track their locations and color swatches and shape settings pers
   await page.locator('.lc-doc[data-item-kind="canvas"] .lc-doc-open').click();
   await page.locator('.lui-text-tag').getByText('#Estimation').waitFor();
   assert.equal(await page.locator('[data-ink-slot="1"]').getAttribute('aria-label'),'Color 2 · #447788');
+});
+
+test('Canvas layer order holds through selection, undo, redo and reopening', async t => {
+  const page = await workspace(t);
+  await create(page,'New Canvas');
+  const insert = async name => {
+    await button(page,'Insert').click();
+    await button(page,'Insert shape').click();
+    await button(page,name).click();
+  };
+  await insert('Rectangle');
+  await insert('Oval');
+  const order = () => page.evaluate(async () => (await lectureCanvasStorage.read()).ink[0][1].map(item=>item.shape).join(','));
+  await eventually(order,result=>result==='rectangle,oval');
+  const oval = await page.locator('.lui-selection-frame').boundingBox();
+  await page.mouse.click(oval.x + oval.width/2,oval.y + oval.height/2,{button:'right'});
+  await button(page,'Layer order').click();
+  await button(page,'Send to back').click();
+  await eventually(order,result=>result==='oval,rectangle');
+  await button(page,'Undo').click();
+  await eventually(order,result=>result==='rectangle,oval');
+  await button(page,'Redo').click();
+  await eventually(order,result=>result==='oval,rectangle');
+  await button(page,'Back').click();
+  await page.reload();
+  assert.equal(await order(),'oval,rectangle');
+});
+
+test('Oval axes resize independently, the center moves, and triangle vertices reshape', async t => {
+  const page = await workspace(t);
+  await create(page,'New Canvas');
+  const insert = async name => {
+    await button(page,'Insert').click();
+    await button(page,'Insert shape').click();
+    await button(page,name).click();
+  };
+  const latest = () => page.evaluate(async () => (await lectureCanvasStorage.read())?.ink?.[0]?.[1]?.at(-1));
+  function extents(stroke) {
+    const x = stroke.points.filter((_,i)=>i%3===0);
+    const y = stroke.points.filter((_,i)=>i%3===1);
+    return { x:Math.min(...x), y:Math.min(...y), width:Math.max(...x)-Math.min(...x), height:Math.max(...y)-Math.min(...y) };
+  }
+  async function drag(name,dx,dy) {
+    const target = button(page,name);
+    const box = await target.boundingBox();
+    assert(box, name);
+    const x = box.x + box.width/2, y = box.y + box.height/2;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:8});
+    await page.mouse.up();
+  }
+  await insert('Oval');
+  const oval = await eventually(latest,item=>item?.shape==='oval');
+  const initial = extents(oval);
+  await drag('Adjust horizontal radius',42,0);
+  const wide = extents(await eventually(latest,item=>item && extents(item).width>initial.width+10));
+  assert(Math.abs(wide.height-initial.height)<.001);
+  assert(Math.abs((wide.x+wide.width/2)-(initial.x+initial.width/2))<.001);
+  await drag('Adjust vertical radius',0,35);
+  const tall = extents(await eventually(latest,item=>item && extents(item).height>wide.height+10));
+  assert(Math.abs(tall.width-wide.width)<.001);
+  await drag('Move shape by its center',45,-24);
+  const moved = extents(await eventually(latest,item=>item && extents(item).x>tall.x+10));
+  assert(Math.abs(moved.width-tall.width)<.001 && Math.abs(moved.height-tall.height)<.001);
+  await insert('Triangle');
+  const triangle = await eventually(latest,item=>item?.shape==='triangle');
+  await drag('Move vertex 1',30,-25);
+  const edited = await eventually(latest,item=>item?.shape==='triangle' && item.points[0]>triangle.points[0]+10);
+  assert.deepEqual(edited.points.slice(3,-3),triangle.points.slice(3,-3));
+  assert.deepEqual(edited.points.slice(0,3),edited.points.slice(-3));
+  await insert('Diamond');
+  const diamond = await eventually(latest,item=>item?.shape==='diamond');
+  await drag('Move vertex 2',24,12);
+  const adjusted = await eventually(latest,item=>item?.shape==='diamond' && item.points[3]>diamond.points[3]+10);
+  assert.deepEqual(adjusted.points.slice(0,3),diamond.points.slice(0,3));
+  assert.deepEqual(adjusted.points.slice(6),diamond.points.slice(6));
+});
+
+test('Ctrl+B and the font toolbar bold only the selected Canvas words', async t => {
+  const page = await workspace(t);
+  await create(page,'New Canvas');
+  await button(page,'Insert').click();
+  await button(page,'Insert text').click();
+  const text = page.getByRole('textbox',{name:'Canvas text box'});
+  await text.fill('Linear Kalman filter');
+  await text.press('Home');
+  for (let i=0;i<7;i++) await text.press('ArrowRight');
+  for (let i=0;i<6;i++) await text.press('Shift+ArrowRight');
+  await text.press('Control+b');
+  assert.equal(await text.locator('[data-text-bold="true"]').innerText(),'Kalman');
+  await button(page,'Bold').click();
+  assert.equal(await text.locator('[data-text-bold]').count(),0);
+  await text.press('Control+b');
+  await text.press('End');
+  await text.press('Enter');
+  await text.press('A');
+  await button(page,'Done editing text').click();
+  const saved = await eventually(() => page.evaluate(async () =>
+    (await lectureCanvasStorage.read())?.ink?.[0]?.[1]?.[0]),Boolean);
+  assert.equal(saved.text,'Linear Kalman filter\nA');
+  assert.equal(saved.bold,false);
+  assert.deepEqual(saved.boldRanges,[{start:7,end:13,bold:true}]);
+  await button(page,'Back').click();
+  await page.reload();
+  await page.locator('.lc-doc[data-item-kind="canvas"] .lc-doc-open').click();
+  const world = await page.locator('.lui-board-world').boundingBox();
+  const x = world.x + (saved.points[0] + saved.points[3]) / 8192 * world.width;
+  const y = world.y + (saved.points[1] + saved.points[4]) / 8192 * world.height;
+  await page.locator('[data-tool="lasso"]').click();
+  await page.mouse.click(x,y);
+  await page.mouse.click(x,y);
+  await text.waitFor();
+  assert.equal(await text.locator('[data-text-bold="true"]').innerText(),'Kalman');
+});
+
+
+test('Board keeps the chosen layer order when selecting and reopening reference cards', async t => {
+  const page = await workspace(t);
+  await noteOnBoard(page);
+  await button(page,'Add reference').click();
+  await page.getByRole('dialog').getByRole('button').filter({hasText:'Source'}).click();
+  const cards = page.locator('.lb-world .lb-node');
+  const order = () => cards.evaluateAll(nodes => nodes
+    .sort((a,b) => Number(a.style.zIndex)-Number(b.style.zIndex)).map(card => card.dataset.id));
+  await cards.nth(1).waitFor();
+  const [first,second] = await order();
+  await button(page,'Layer order').click();
+  await button(page,'Send to back').click();
+  assert.deepEqual(await order(),[second,first]);
+  assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(card=>card.dataset.id)),[first,second]);
+  await cards.last().click();
+  assert.deepEqual(await order(),[second,first]);
+  await button(page,'Undo').click();
+  assert.deepEqual(await order(),[first,second]);
+  await button(page,'Redo').click();
+  await button(page,'Back to Library').click();
+  await page.reload();
+  await page.locator('.lc-doc[data-item-kind="map"] .lc-doc-open').click();
+  await cards.nth(1).waitFor();
+  assert.deepEqual(await order(),[second,first]);
+});
+
+test('Delete and Backspace remove selected Board references and support Undo', async t => {
+  const page = await workspace(t);
+  await noteOnBoard(page);
+  const card = button(page,'Select Source');
+  await card.waitFor();
+  await page.keyboard.press('Delete');
+  await card.waitFor({state:'hidden'});
+  await button(page,'Undo').click();
+  await card.click();
+  await page.keyboard.press('Backspace');
+  await card.waitFor({state:'hidden'});
+});
+
+test('Canvas editor preferences remember habits and use system paper and font defaults', async t => {
+  const page = await workspace(t);
+  await button(page,'App settings').click();
+  await button(page,'Editor preferences').click();
+  await page.getByLabel('Canvas paper ruling').selectOption('grid');
+  await page.getByLabel('Default Canvas font').selectOption('georgia');
+  await page.getByLabel('Selection border thickness').fill('3');
+  await page.getByLabel('Selection border thickness').press('Tab');
+  await page.getByLabel('Control border thickness').fill('2');
+  await page.getByLabel('Control border thickness').press('Tab');
+  await button(page,'Close settings').click();
+  await create(page,'New Canvas');
+  const paper = page.locator('.lui-board-world');
+  assert.equal(await paper.getAttribute('data-paper'),'grid');
+  await page.locator('[data-tool="pencil"]').click();
+  await page.locator('[data-ink-slot="2"]').click();
+  await button(page,'Pages, page 1 of 1').click();
+  await button(page,'Continuous').click();
+  await button(page,'Back').click();
+  await page.reload();
+  await create(page,'New Canvas');
+  assert.equal(await paper.getAttribute('data-paper'),'grid');
+  assert.equal(await page.locator('.lui-board-history').evaluate(element=>getComputedStyle(element).borderTopWidth),'2px');
+  assert.equal(await page.locator('[data-tool="pencil"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('[data-ink-slot="2"]').getAttribute('aria-pressed'),'true');
+  await button(page,'Pages, page 1 of 1').click();
+  assert.equal(await button(page,'Continuous').getAttribute('aria-pressed'),'true');
+  await page.keyboard.press('Escape');
+  await button(page,'Insert').click();
+  await button(page,'Insert text').click();
+  assert.equal(await page.getByRole('group',{name:'Text formatting'}).getByLabel('Font',{exact:true}).inputValue(),'georgia');
+  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--selection-border')),'3px');
+});
+
+test('Android pen-device notifications activate and clear pen-only mode before a stroke', async t => {
+  const page = await workspace(t);
+  await page.addInitScript(() => Object.defineProperty(navigator,'userAgent',{get:()=> 'Mozilla/5.0 (Linux; Android 15; Tablet)'}));
+  await page.reload();
+  await create(page,'New Canvas');
+  const mode=page.locator('#lui-pen-only');
+  assert(await mode.isDisabled());
+  await page.evaluate(()=>{
+    const channel=new MessageChannel();
+    window.testStylusPort=channel.port1;
+    dispatchEvent(new MessageEvent('message',{data:'lecture-stylus',ports:[channel.port2]}));
+    testStylusPort.postMessage('pen:connected');
+  });
+  await page.waitForFunction(()=>document.querySelector('#lui-pen-only').checked);
+  assert(await mode.isEnabled());
+  await page.evaluate(()=>testStylusPort.postMessage('pen:disconnected'));
+  await page.waitForFunction(()=>document.querySelector('#lui-pen-only').disabled);
+  assert.equal(await mode.isChecked(),false);
+});
+
+test('incremental brush keeps crossings, pressure and tapered ends without repainting the full path', async t => {
+  const page = await workspace(t);
+  const result = await page.evaluate(() => {
+    const create = () => {
+      const canvas = document.createElement('canvas');
+      canvas.getContext('2d',{willReadFrequently:true});
+      return canvas;
+    };
+    const painter = createInkPainter(create, color => color);
+    const size = {width:300,height:200};
+    function layer() {
+      const canvas = create();
+      canvas.width = 420;
+      canvas.height = 300;
+      const ctx = canvas.getContext('2d',{willReadFrequently:true});
+      ctx.setTransform(1.6,0,0,1.6,-30,-12);
+      return ctx;
+    }
+    const live = layer(), reference = layer();
+    const stroke = {tool:'brush',width:12,taper:true,color:'#713ca8',points:[]};
+    const paint = painter.liveBrush(stroke,live,size,false);
+    let fills = 0, worst = 0;
+    const fill = live.fill.bind(live);
+    live.fill = () => { fills++; fill(); };
+    for (let i=0;i<1200;i++) {
+      stroke.points.push({x:.5+.48*Math.sin(i/41),y:.5+.36*Math.sin(i/18),pressure:.5+.46*Math.sin(i/24)});
+      if (i<12 || i%6===5) paint();
+      if (![0,3,10,35,203,605,1199].includes(i)) continue;
+      reference.clearRect(0,0,size.width,size.height);
+      painter.paintSegments(stroke,reference,size,false);
+      const pixels = ctx => ctx.getImageData(0,0,420,300).data;
+      const a = pixels(live), b = pixels(reference);
+      let delta=0, total=0;
+      for (let j=3;j<a.length;j+=4) { delta+=Math.abs(a[j]-b[j]); total+=b[j]; }
+      worst = Math.max(worst,delta/total);
+    }
+    return {worst,fills};
+  });
+  assert.ok(result.worst < .003, JSON.stringify(result));
+  assert.ok(result.fills < 5000, JSON.stringify(result));
+});
+
+test('autosave checkpoints only finished strokes without cutting a held pen path', async t => {
+  const page = await workspace(t);
+  await create(page,'New Canvas');
+  await page.evaluate(()=>lectureCanvas.whenSaved());
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now()+2000));
+  async function counts() {
+    return page.evaluate(async ()=>{
+      await lectureCanvas.whenSaved();
+      const saved = await lectureCanvasStorage.read();
+      return saved.ink[0][1].map(s=>s.points.length/3);
+    });
+  }
+  await page.mouse.move(320,410);
+  await page.mouse.down();
+  await page.mouse.move(345,410);
+  await page.mouse.up();
+  await page.mouse.move(320,470);
+  await page.mouse.down();
+  await page.mouse.move(340,470);
+  await page.clock.runFor(10);
+  assert.deepEqual(await counts(),[2]);
+  await page.mouse.move(360,470);
+  await page.mouse.up();
+  await page.clock.runFor(1100);
+  assert.deepEqual(await counts(),[2,3]);
+  await page.locator('[data-action="undo-ink"]').click();
+  await page.clock.runFor(1100);
+  assert.deepEqual(await counts(),[2]);
+});
+
+test('incremental snapshots keep immutable revisions, reorders, images and block boundaries', async t => {
+  const page = await workspace(t);
+  const checked = await page.evaluate(async ()=>{
+    await lectureCanvas.ready;
+    const {runSize,capture}=lectureSnapshotBlocks;
+    const records=Array.from({length:runSize*3+1},(_,i)=>({tool:'pen',points:[i,1,120],timeSamples:[0],timeOrigin:i}));
+    const media=[['photo','data:image/png;base64,'+'x'.repeat(300000)]];
+    const state={notebooks:[{name:'First'}],ink:[['a',records],['b',[]]],drawing:{pen:true}};
+    const expected=JSON.stringify(state);
+    const original=capture(state,media,3);
+    state.notebooks[0].name='Second';
+    const data=await original();
+    if(data.widgetJson()!==expected) return 'Metadata race';
+    await lectureCanvasStorage.write(data.local);
+    const read = await lectureCanvasStorage.read();
+    if(read.notebooks[0].name!=='First'||read.media[0][1]!==media[0][1]) return 'First save';
+    const next=records.slice();
+    [next[2],next[3]]=[next[3],next[2]];
+    next[runSize+1]={...next[runSize+1],points:[3,4,5]};
+    next.pop();
+    state.ink[0][1]=next;
+    const changed=await capture(state,[['photo','changed']],3)();
+    await lectureCanvasStorage.write(changed.local);
+    const saved=await lectureCanvasStorage.read();
+    if(saved.media[0][1]!=='changed') return 'Stale image';
+    delete saved.media;
+    if(JSON.stringify(saved)!==JSON.stringify(state)) return 'Stale stroke';
+    await lectureCanvasStorage.write((await capture(state,[],3)()).local);
+    return JSON.stringify(await lectureCanvasStorage.read())===JSON.stringify(state);
+  });
+  assert.equal(checked,true);
 });

@@ -4,7 +4,7 @@
   const stack = [], ownedInert = new Set();
   const observer = new MutationObserver(sync);
   const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, a[href], iframe, [tabindex="0"]';
-  const tapSlop = 10;
+  const preferences = window.lectureDeviceSettings;
   let press, listeners;
 
   function current() { return stack.at(-1); }
@@ -96,7 +96,7 @@
       if (event.isPrimary) press = { layer, outside, id: event.pointerId, x: event.clientX, y: event.clientY };
       else press = null;
     } else if (event.type === 'pointercancel' || (event.type === 'pointermove' && press?.id === event.pointerId &&
-      Math.hypot(event.clientX - press.x, event.clientY - press.y) > tapSlop)) {
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) > preferences.number('panelTapPx'))) {
       press = null;
     }
     if (event.type === 'click') {

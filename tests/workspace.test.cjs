@@ -93,3 +93,21 @@ test('reference lookup groups unique typed IDs by owner and deletion notifies af
   documents.saved(html);
   assert.deepEqual(log, [['saved', 'canvas/book/1', 'book/1/pages/2'], 'delete one', 'unassign one', ['removed', 'note/one', undefined]]);
 });
+
+test('drawing pauses scheduled Canvas and Board previews and resumes only current revisions', async () => {
+  const {KeyedTaskQueue} = workspace();
+  const updates = [], resumed = signal();
+  const queue = new KeyedTaskQueue(0, assert.fail);
+  queue.schedule('board',()=>updates.push('stale'));
+  queue.pause();
+  queue.schedule('board',()=> { updates.push('latest'); resumed.resolve(); });
+  queue.schedule('canvas',()=>updates.push('cancelled'));
+  queue.cancel('canvas');
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(updates,[]);
+  queue.schedule('explicit',()=>updates.push('requested'));
+  await queue.flush('explicit');
+  queue.resume();
+  await resumed.promise;
+  assert.deepEqual(updates,['requested','latest']);
+});

@@ -63,15 +63,18 @@
         request.onerror = () => reject(request.error);
       });
     },
-    async write(json) {
+    async write(snapshot) {
+      const parts = Array.isArray(snapshot) ? snapshot : null;
+      const length = parts ? parts.reduce((sum,part)=>sum+part.length,0) : snapshot.length;
+      const json = () => parts ? parts.join('') : snapshot;
       let previous;
       try { previous = localStorage.getItem(localKey); } catch {}
-      if (previous !== pointer && json.length <= inlineSnapshotLimit) {
-        try { localStorage.setItem(localKey, json); return; } catch { /* Try IndexedDB. */ }
+      if (previous !== pointer && length <= inlineSnapshotLimit) {
+        try { localStorage.setItem(localKey, json()); return; } catch { /* Try IndexedDB. */ }
       }
       try {
         const db = await database();
-        const values = blocks.split(json);
+        const values = parts || blocks.split(snapshot);
         await new Promise((resolve, reject) => {
           const tx = db.transaction('snapshots', 'readwrite');
           const store = tx.objectStore('snapshots');
@@ -92,7 +95,7 @@
           tx.onabort = () => reject(tx.error);
         });
       } catch (dbError) {
-        try { localStorage.setItem(localKey,json); return; } catch { throw dbError; }
+        try { localStorage.setItem(localKey,json()); return; } catch { throw dbError; }
       }
       if (previous === pointer) return;
       try { localStorage.setItem(localKey, pointer); }

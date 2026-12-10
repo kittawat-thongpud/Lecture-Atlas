@@ -2,11 +2,10 @@
   'use strict';
   const formatVersion = 1;
   const excerptLength = 500;
-  const syncDelayMs = 180;
-  const editorIdleMs = 900;
+  const preferences = window.lectureDeviceSettings;
   const events = new EventTarget();
   const pending = new Map();
-  const jobs = new window.lectureWorkspace.KeyedTaskQueue(syncDelayMs,
+  const jobs = new window.lectureWorkspace.KeyedTaskQueue(preferences.number('previewDelayMs'),
     error => console.warn('Preview will retry when requested', error));
   let database;
   function storage() {
@@ -67,10 +66,11 @@
     return image;
   }
   window.lecturePreviews = {
-    copy, jobs, element, textCopy, editorIdleMs,
+    copy, jobs, element, textCopy,
+    get editorIdleMs() { return preferences.number('canvasSaveMs'); },
     schedule(key, render) {
       const editingCanvas = document.querySelector('#lecture-app-ui').dataset.activeScreen === 'canvas';
-      jobs.schedule(key, render, editingCanvas ? editorIdleMs : syncDelayMs);
+      jobs.schedule(key, render, preferences.number(editingCanvas ? 'canvasSaveMs' : 'previewDelayMs'));
     },
     forget(key) {
       jobs.cancel(key);

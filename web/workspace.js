@@ -82,6 +82,23 @@
   // older task's permission to publish even if it is already awaiting I/O.
   class KeyedTaskQueue {
     #slots = new Map();
+    #paused = false;
+    // Pause automatic dispatch only. Explicit flushes (e.g. opening a
+    // referenced Board) must still be able to read the newest revision.
+    pause() {
+      this.#paused = true;
+      for (const slot of this.#slots.values()) clearTimeout(slot.timer);
+    }
+    resume() {
+      if (!this.#paused) return;
+      this.#paused = false;
+      for (const [key,slot] of this.#slots) this.#arm(key,slot);
+    }
+    #arm(key,slot) {
+      if (slot.running || this.#paused || !slot.next) return;
+      clearTimeout(slot.timer);
+      slot.timer = setTimeout(() => this.flush(key), slot.delayMs);
+    }
     constructor(delayMs, onError) {
       this.delayMs = delayMs;
       this.onError = onError;
@@ -91,9 +108,8 @@
       if (!slot) { slot = {generation: 0}; this.#slots.set(key, slot); }
       slot.generation++;
       slot.next = work;
-      if (slot.running) return;
-      clearTimeout(slot.timer);
-      slot.timer = setTimeout(() => this.flush(key), delayMs);
+      slot.delayMs = delayMs;
+      this.#arm(key,slot);
     }
     flush(key) {
       const slot = this.#slots.get(key);
@@ -101,13 +117,18 @@
       clearTimeout(slot.timer);
       slot.running ??= Promise.resolve().then(async () => {
         try {
-          while (slot.next) {
+          do {
+            if (!slot.next) break;
             const work = slot.next, generation = slot.generation;
             slot.next = null;
             try { await work(() => this.#slots.get(key) === slot && generation === slot.generation); }
             catch (error) { this.onError(error, key); }
-          }
-        } finally { this.#slots.delete(key); }
+          } while (!this.#paused);
+        } finally {
+          slot.running = null;
+          if (!slot.next) this.#slots.delete(key);
+          else this.#arm(key,slot);
+        }
       });
       return slot.running;
     }
