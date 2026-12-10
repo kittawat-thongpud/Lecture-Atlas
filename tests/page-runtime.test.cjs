@@ -1705,9 +1705,13 @@ test('Board keeps the chosen layer order when selecting and reopening reference 
   assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(card=>card.dataset.id)),[first,second]);
   await cards.last().click();
   assert.deepEqual(await order(),[second,first]);
+  // Restoring history remounts the Board and resolves its references asynchronously.
   await button(page,'Undo').click();
+  await cards.nth(1).waitFor();
   assert.deepEqual(await order(),[first,second]);
   await button(page,'Redo').click();
+  await cards.nth(1).waitFor();
+  assert.deepEqual(await order(),[second,first]);
   await button(page,'Back to Library').click();
   await page.reload();
   await page.locator('.lc-doc[data-item-kind="map"] .lc-doc-open').click();
