@@ -24,7 +24,11 @@ export async function head(s:Session,t:Token){
 export function check(v:Workspace,op:Op){
   const cfg=v.v
   demand(known(op)&&natural(op.base)&&natural(op.fence)&&natural(op.generation)&&op.doc&&op.opId&&typeof op.meta==='string','Malformed op')
-  demand(op.kind==='stroke'?op.points>ZERO:op.points===ZERO,'Point kind')
+  if(op.kind==='erase'&&op.points){
+    const meta=JSON.parse(op.meta)
+    demand(op.points<=cfg['runtime.limits.maxIterations']&&meta?.fragments===true&&meta.path===undefined&&
+      Number.isFinite(meta.from?.x)&&Number.isFinite(meta.from?.y)&&['point','stroke','segment'].includes(meta.mode),'Eraser payload')
+  }else demand(op.kind==='stroke'?op.points>ZERO:op.points===ZERO,'Point kind')
   const {capacity,count}=layout(cfg,op.points)
   demand(count===op.chunks.length,'Chunk count')
   let points:number=ZERO

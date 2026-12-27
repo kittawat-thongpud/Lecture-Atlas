@@ -18,7 +18,7 @@ export type Job=
  // Ownership transfer of packed initial strokes. Do not retain these after send.
  | {kind:'seed';batch:Stroke[];replay?:boolean}
  | {kind:'append';stroke:Stroke}
- | {kind:'erase'|'previewErase';path:Sweep[];mode:Values['tools.eraser.mode']}
+ | {kind:'erase'|'previewErase';path:Sweep[];mode:Values['tools.eraser.mode'];legacySegments?:boolean}
  | {kind:'cancelErase'}
  | {kind:'undo'|'redo'|'stats'}
  | {kind:'tile';tile:Tile;epoch:number;plane:Plane}
@@ -100,7 +100,7 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
         return dirty?{dirty}:{}
       }
       case 'previewErase':case 'erase':{
-        const edit=preview??ink!.scene.prepareErase(job.mode),limit=cfg['runtime.limits.maxIterations']
+        const edit=preview??ink!.scene.prepareErase(job.mode,job.mode==='segment'&&job.legacySegments),limit=cfg['runtime.limits.maxIterations']
         if(edit.mode!==job.mode||swept+job.path.length>limit)throw Error('Sweep limit')
         // The cursor owns a path of independently bounded broad-phase searches.
         // A yield releases the task queue between worker slices.

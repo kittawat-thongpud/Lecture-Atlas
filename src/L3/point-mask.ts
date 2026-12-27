@@ -46,3 +46,48 @@ export function transformMask(mask:Mask,t:Transform,g:Bound):Mask{
   visit(mask.path,g,s=>{path[path.length]={a:move(s.a),b:move(s.b),r:s.r*t.scale}})
   return {path,gaps:mask.gaps}
 }
+
+export function cut(a:number,b:number,list:readonly Cut[],guard:Bound){
+  const out:Cut[]=[]
+  let inserted=false
+  visit(list,guard,span=>{
+    if(span[ONE]<a)out[out.length]=span
+    else if(span[ZERO]>b){
+      if(!inserted){out[out.length]=[a,b];inserted=true}
+      out[out.length]=span
+    }else{a=Math.min(a,span[ZERO]);b=Math.max(b,span[ONE])}
+  })
+  if(!inserted)out[out.length]=[a,b]
+  return out
+}
+
+export function removed(cuts:readonly Cut[],at:number,guard:Bound,end=at){
+  let i:number=ZERO
+  for(;i<cuts.length&&guard.take();i++){
+    const [a,b]=cuts[i]!
+    if(at<a)return false
+    if(end<=b)return true
+  }
+  if(i!==cuts.length)throw Error('Cut overflow')
+  return false
+}
+
+// A sparse edge can span several disconnected fragments. A midpoint inside
+// a hole is not evidence that the entire swept interval missed.
+export function contacts(gaps:readonly Cut[],a:number,b:number,end:number,guard:Bound,
+  hit:(at:number,left:number,right:number)=>void){
+  let left:number=ZERO
+  const span=(right:number)=>{
+    const lo=Math.max(left,a),hi=Math.min(right,b)
+    if(hi>lo||hi===lo&&hi>left&&hi<right)hit((lo+hi)/TWO,left,right)
+  }
+  let i:number=ZERO
+  for(;i<gaps.length&&guard.take();i++){
+    const [from,to]=gaps[i]!
+    if(from>=a)span(from)
+    if(to>=b)return
+    left=to
+  }
+  if(i!==gaps.length)throw Error('Fragment budget')
+  span(end)
+}

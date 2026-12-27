@@ -12,6 +12,7 @@ import {Scope} from '../L1/scope.js'
 import {Sequencer} from '../L2/bus.js'
 import {StorageClient} from './storage-client.js'
 
+import {packSweep,readSweep,stagedSweeps} from './erase-path.js'
 import {EditOrder} from './history.js'
 import {extension,type Extension} from '../L1/storage/extensions.js'
 type Dirty=Token&{base:number;prev:string;bytes:number;kind:Op['kind'];mode?:Values['tools.eraser.mode'];payload?:string;stroke?:Stroke;path?:Sweep[]}
@@ -145,7 +146,8 @@ export class CanvasStore {
         }
         case 'adjust':await ink.send({kind:'adjust',edit:meta});break
         case 'erase':{
-          const result=await ink.send({kind:'erase',path:meta.path,mode:meta.mode})
+          const path=op.points?await readSweep(op,meta.from,ch,this.clock):meta.path
+          const result=await ink.send({kind:'erase',path,mode:meta.mode,legacySegments:!meta.fragments})
           if(result.affected)this.order.note('ink')
           break
         }
@@ -180,7 +182,7 @@ export class CanvasStore {
     demand(!this.failed,'Unsaved changes')
     const t=stroke&&this.active?this.active.token:this.token()
     if(stroke){this.active?.checkpoints.revoke();this.active=undefined}
-    const points=stroke?.count??ZERO,v=this.channel.v
+    const points=stroke?.count??stagedSweeps(path),v=this.channel.v
     const estimated=(payload?.length??ZERO)*U32+(ONE+layout(v,points).count+(path?.length??ZERO))*HEADER_BYTES*U32
     const bytes=validateSize(points,estimated,v)
     const row:Dirty={...t,kind,base:this.header.rev,prev:this.header.last,bytes}
@@ -217,19 +219,36 @@ export class CanvasStore {
       this.clear=wakeDeadline(delay(at),wake)
     }
   }
-  private async write(e:Dirty){
-    this.observation?.(e.opId,'dispatch',e.base+ONE)
+  private async publish(e:Dirty){
     const ch=this.channel,v=ch.v
     const {kind,base,prev,opId,generation,fence,doc,stroke}=e
     const token={doc,opId,generation,fence},refs:Ref[]=[]
-    if(stroke)await streamPoints(stroke.count,v,this.clock,async(ordinal,offset,length)=>{
-      const data=pack(stroke,offset,length,this.clock)
+    const points=stroke?.count??stagedSweeps(e.path)
+    if(points)await streamPoints(points,v,this.clock,async(ordinal,offset,length)=>{
+      const data=stroke?pack(stroke,offset,length,this.clock):packSweep(e.path!,offset,length,this.clock,v)
       refs[ordinal]=await ch.send<Ref>({kind:'stage',token,ordinal,offset,data,slot:'asset'})
     })
     const meta=e.payload??JSON.stringify(stroke?{id:stroke.id,z:stroke.z,start:stroke.start,style:stroke.style}:
-      e.path?{path:e.path,mode:e.mode??v['tools.eraser.mode']}:{})
-    const op:Op={...token,kind,base,prev,meta,points:stroke?.count??ZERO,chunks:refs}
-    const ack=await ch.send<Ack>({kind:'publish',op})
+      e.path?{mode:e.mode??v['tools.eraser.mode'],fragments:true,...(points?{from:e.path[ZERO]!.a}:{path:e.path})}:{})
+    const op:Op={...token,kind,base,prev,meta,points,chunks:refs}
+    return ch.send<Ack>({kind:'publish',op})
+  }
+  private async write(e:Dirty){
+    const {doc,opId,base}=e,ch=this.channel,v=ch.v
+    this.observation?.(opId,'dispatch',base+ONE)
+    // A busy worker refused the request before starting it. Retain the queue
+    // position and the opId, and repack any transferred (detached) buffers.
+    const limit=ONE+v['runtime.limits.maxRetries']
+    const guard=new Bound(limit,this.clock()+v['runtime.limits.hostTimeoutMs'],this.clock)
+    let ack:Ack|undefined
+    for(let i:number=ZERO;i<limit&&guard.take();i++){
+      try{ack=await this.publish(e);break}
+      catch(error){
+        if(!(error instanceof Error)||error.message!=='Writer busy'||i+ONE===limit)throw error
+        await new Promise<void>(ok=>wakeDeadline(v['runtime.limits.workerChunkMs']*(i+ONE),ok))
+      }
+    }
+    demand(ack,'Writer busy')
     demand(ack.doc===doc&&ack.opId===opId&&ack.revision===base+ONE,'ACK mismatch')
     this.sequencer.acknowledge(opId,ack.revision)
     this.observation?.(opId,'ack',ack.revision)
@@ -242,7 +261,12 @@ export class CanvasStore {
   get blocked(){return this.failed}
   get saved(){return this.journal.saved}
   exportPending(){return this.journal.exportPending()}
-  retry(){this.failed=false;this.journal.retry();return this.pending}
+  retry(){
+    // Exhausting the retry budget must leave admission closed in both layers.
+    this.journal.retry()
+    this.failed=false
+    return this.pending
+  }
   async close(){
     this.cancel()
     await this.flush('close')

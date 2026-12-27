@@ -3,26 +3,13 @@ import {type Values,ZERO,ONE,TWO,HALF,EDGE_CELL,SEGMENT_RUN,STRIDE} from '../L1/
 import {type Stroke,type Point,point,footprint} from './ink.js'
 import {type Box,type Chunk,RTree,box,union,margin} from './rtree.js'
 import {type Sweep,narrow,crossing} from './geometry.js'
-import {type Mask,type Cut,transformMask,maskBytes,alreadyErased,appendSweep,covers} from './point-mask.js'
+import {type Mask,type Cut,transformMask,maskBytes,alreadyErased,appendSweep,covers,cut,removed,contacts} from './point-mask.js'
 import type {Transform} from './geometry.js'
-export type {Cut} from './point-mask.js'
+export {type Cut,cut,removed} from './point-mask.js'
 export interface Shape {readonly source:Stroke;readonly cuts:readonly Cut[];readonly bounds:Box;readonly mask?:Mask}
 export type Change={id:string;before:Shape|undefined;after:Shape|undefined}
 export interface Delta {changes:Change[];dirty:Box;bytes:number}
 type Mode=Values['tools.eraser.mode']
-export function cut(a:number,b:number,list:readonly Cut[],guard:Bound){
-  const out:Cut[]=[]
-  let inserted=false
-  visit(list,guard,span=>{
-    if(span[ONE]<a)out[out.length]=span
-    else if(span[ZERO]>b){
-      if(!inserted){out[out.length]=[a,b];inserted=true}
-      out[out.length]=span
-    }else{a=Math.min(a,span[ZERO]);b=Math.max(b,span[ONE])}
-  })
-  if(!inserted)out[out.length]=[a,b]
-  return out
-}
 function dot(a:Point,b:Point){return a.x*b.x+a.y*b.y}
 function sub(a:Point,b:Point){return {x:a.x-b.x,y:a.y-b.y}}
 function disk(x:Point,d:Point,r:number):Cut|undefined{
@@ -138,7 +125,7 @@ export class Scene {
           source.style.opacity=t.opacity
         }
         visit(source.chunks,this.slice(),c=>{
-          const guard=this.slice()
+          const guard=new Bound(this.v['runtime.limits.maxIterations'],this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
           let j:number=ZERO
           for(;j<c.x.length&&guard.take();j++){
             const x=c.x[j]!-t.cx,y=c.y[j]!-t.cy
@@ -239,14 +226,16 @@ export class Scene {
     }
   }
   // Extend from the contact edge to the next visible crossing on either side.
-  private segment(stroke:Stroke,at:number,cells:Cells):Cut{
+  private segment(stroke:Stroke,at:number,cells:Cells,left:number,right:number,legacy:boolean):Cut{
+    if(this.visible.size===ONE)return [left,right]
     let initial=true,forward:number|undefined
     const limit=stroke.count-ONE,step=(direction:number)=>{
       let i=Math.min(Math.floor(at),limit-ONE)
-      const max=this.v['runtime.limits.maxIterations'],guard=new Bound(max,this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
+      const max=Math.min(stroke.count,this.v['runtime.limits.maxPointsPerStroke']),guard=new Bound(max,this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
       let j:number=ZERO
       for(;j<max&&guard.take();j++){
-        if(i<ZERO||i>=limit)return i<ZERO?ZERO:limit
+        if(i<ZERO||i+ONE<=left)return left
+        if(i>=right||i>=limit)return right
         const a=point(stroke,i),b=point(stroke,i+ONE)
         let nearest:number|undefined
         if(direction>ZERO&&j===ZERO){
@@ -257,9 +246,13 @@ export class Scene {
         this.edges(cells,a,b,r=>{
           if(r.stroke===stroke)return
           const t=crossing(a,b,r.p,r.q)
-          if(t===null||i+t===at||!initial&&(i+t-at)*direction<=ZERO)return
-          const cuts=this.get(r.stroke.id)!.cuts
-          if(cuts.length&&removed(cuts,r.edge+t,this.slice()))return
+          if(t===null||i+t<=left||i+t>=right||i+t===at||!initial&&(i+t-at)*direction<=ZERO)return
+          const other=this.get(r.stroke.id)!
+          const gaps=legacy?other.cuts:other.mask?.gaps??other.cuts
+          if(gaps.length){
+            const u=legacy?t:crossing(r.p,r.q,a,b)
+            if(u===null||removed(gaps,r.edge+u,this.slice()))return
+          }
           if(initial&&i+t>at){forward=Math.min(forward??limit,i+t);return}
           if(nearest===undefined||(i+t-nearest)*direction<ZERO)nearest=i+t
         })
@@ -271,7 +264,7 @@ export class Scene {
     }
     return [step(-ONE),step(ONE)]
   }
-  prepareErase(mode:Mode){
+  prepareErase(mode:Mode,legacySegments=false){
     const patches=new Map<string,Change>(),cells:Cells=new Map()
     let dirty:Box|undefined,pending:Box|undefined
     const changed=(bounds:Box)=>{
@@ -285,7 +278,7 @@ export class Scene {
         if(this.v['tools.eraser.highlighterOnly']&&stroke.style.tool!=='marker')return
         const before=this.get(id)!,patch=patches.get(id)
         if(patch&&!patch.after)return
-        if(mode==='point'&&!patch&&before.mask&&alreadyErased(before.mask,s,this.slice()))return
+        if((!legacySegments||mode==='point')&&!patch&&before.mask&&alreadyErased(before.mask,s,this.slice()))return
         let cuts=patch?.after?.cuts??before.cuts,mask=patch?.after?.mask??before.mask
         let recorded=false
         const guard=this.slice()
@@ -294,21 +287,43 @@ export class Scene {
           const r=s.r+footprint(stroke,j,this.v).width*HALF
           const range=capsule(point(stroke,i),point(stroke,j),s,r)
           if(!range)return false
-          let a=i+range[ZERO],b=i+range[ONE]
+          const a=i+range[ZERO],b=i+range[ONE]
+          let full=false
           if(mode==='point'){
             if(removed(mask?.gaps??before.cuts,a,guard,b))return false
             if(!mask||mask===before.mask)mask={path:mask?.path.slice()??[],gaps:mask?.gaps??before.cuts}
             if(!recorded){appendSweep(mask,s,this.v['runtime.limits.maxIterations']);recorded=true}
-            // A skim of the outside edge must not cut the centre line.
-            if(s.r>=r-s.r&&capsule(point(stroke,i),point(stroke,j),s,s.r)&&!removed(cuts,a,guard,b))
-              cuts=cut(a,b,cuts,guard)
-          }else if(removed(cuts,(a+b)*HALF,guard))return false
-          if(mode==='segment'&&end)[a,b]=this.segment(stroke,(a+b)*HALF,cells)
-          const full=mode==='stroke'||mode==='segment'&&(!end||a===ZERO&&b===end)||
-            mode==='point'&&!end&&covers(s,point(stroke,ZERO),r-s.r)
-          if(!full&&mode==='segment'){
-            cuts=cut(a,b,cuts,guard)
-            if(mask)mask={path:mask.path,gaps:cut(a,b,mask.gaps,guard)}
+            // Only split where a full nib disc fits inside the point eraser.
+            // The wider vector-export cut would leave a small cap on screen.
+            const nib=r-s.r
+            if(end&&s.r>=nib){
+              const gap=capsule(point(stroke,i),point(stroke,j),s,s.r-nib)
+              if(gap){
+                const lo=i+gap[ZERO],hi=i+gap[ONE]
+                if(!removed(mask.gaps,lo,guard,hi))mask.gaps=cut(lo,hi,mask.gaps,guard)
+              }
+              if(capsule(point(stroke,i),point(stroke,j),s,s.r)&&!removed(cuts,a,guard,b))
+                cuts=cut(a,b,cuts,guard)
+            }
+            full=!end&&covers(s,point(stroke,ZERO),nib)
+          }else if(mode==='segment'&&end){
+            let hit=false
+            const apply=(at:number,left:number,right:number)=>{
+              const [lo,hi]=this.segment(stroke,at,cells,left,right,legacySegments)
+              full=lo===ZERO&&hi===end
+              cuts=cut(lo,hi,cuts,guard)
+              if(mask)mask={path:mask.path,gaps:cut(lo,hi,mask.gaps,guard)}
+              hit=true
+            }
+            if(legacySegments){
+              const mid=(a+b)*HALF
+              if(!removed(cuts,mid,guard))apply(mid,ZERO,end)
+            }else contacts(mask?.gaps??cuts,a,b,end,guard,apply)
+            if(!hit)return false
+            if(!legacySegments)full=removed(mask?.gaps??cuts,ZERO,guard,end)
+          }else{
+            if(removed(mask?.gaps??cuts,(a+b)*HALF,guard))return false
+            full=true
           }
           const after=full?undefined:{...before,cuts,...(mask?{mask}:{})}
           patches.set(id,{id,before,after})
@@ -338,17 +353,6 @@ export class Scene {
     return edit.publish()
   }
 }
-export function removed(cuts:readonly Cut[],at:number,guard:Bound,end=at){
-  let i:number=ZERO
-  for(;i<cuts.length&&guard.take();i++){
-    const [a,b]=cuts[i]!
-    if(at<a)return false
-    if(end<=b)return true
-  }
-  if(i!==cuts.length)throw Error('Cut overflow')
-  return false
-}
-
 import {validationSlice} from '../L1/bounds.js'
 export interface ObjectPlan {
   id:string;provider:string;layer:string;order:number;bounds:Box;payload:string;fallback:string;alt:string

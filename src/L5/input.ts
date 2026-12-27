@@ -86,13 +86,14 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
     previous=undefined;active=undefined;stroke=undefined;sweeps=[];style=undefined
   }
   const draw=(e:PointerEvent)=>{
-    const p=sample(e)
     if(!stroke){
-      if(sweeps.length>=v['runtime.limits.maxIterations'])throw Error('Eraser path full')
+      const p=cam.doc({x:e.clientX,y:e.clientY})
       if(previous&&previous.x===p.x&&previous.y===p.y)return
+      if(sweeps.length>=v['runtime.limits.maxIterations'])throw Error('Eraser path full')
       sweeps[sweeps.length]={a:previous??p,b:p,r:diameter*HALF}
       previous=p;return
     }
+    const p=sample(e)
     if(e.type==='pointerdown'||!anchor||Math.hypot(e.clientX-anchor.x,e.clientY-anchor.y)>v['input.gestures.dragSlopPx']){
       lastMoved=e.timeStamp;anchor={x:e.clientX,y:e.clientY}
     }

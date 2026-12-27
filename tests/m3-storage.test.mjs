@@ -111,3 +111,64 @@ test('replay deadline rejects the open without labeling good data corrupt',async
  const db={v,now:()=>ticks++?4000:0,transaction:async()=>assert.fail('invalid persistent quarantine')}
  await assert.rejects(recover(db,{doc:'a',rev:1,snapshotRev:0}),/Replay budget exhausted/)
 })
+
+test('a maximum length pen erasure stages bounded chunks and replays exactly after a transient busy writer',async()=>{
+ const {CanvasStore}=await import('../dist/L5/canvas-store.js')
+ const {readSweep}=await import('../dist/L5/erase-path.js')
+ const {check}=await import('../dist/L1/storage/wal.js')
+ const assets=[],ops=[],errors=[],attempts=[]
+ let serial=0
+ const now=()=>0,channel={v,async send(job){
+  if(job.kind==='stage'){
+   const {ordinal,data,offset,slot,token}=job,bytes=data.byteLength
+   assert.ok(bytes<=v['storage.persistence.strokeChunkBytes'])
+   assets[ordinal]=structuredClone(data,{transfer:[data]})
+   attempts.push(token.opId)
+   if(attempts.length===1)throw Error('Writer busy')
+   return {...token,ordinal,offset,slot,bytes,hash:'test'}
+  }
+  if(job.kind==='asset')return assets[job.ref.ordinal]
+  const {op}=job
+  check({v,now},op)
+  ops.push(op)
+  return {doc:op.doc,opId:op.opId,revision:op.base+1}
+ }}
+ const store=new CanvasStore(channel,{doc:'page',rev:0,snapshotRev:0,fence:1,last:''},now,e=>errors.push(e),()=>String(++serial))
+ let p={x:1,y:3}
+ const path=Array.from({length:v['runtime.limits.maxIterations']},(_,i)=>{
+  const a=p,b=p={x:i/13,y:Math.sin(i)}
+  return {a,b,r:7/3}
+ })
+ store.record('erase',undefined,path,undefined,'point')
+ store.record('erase',undefined,path.slice(0,1),undefined,'segment')
+ await store.flush('switch')
+ assert.deepEqual(errors,[])
+ assert.deepEqual(ops.map(o=>[o.opId,o.prev]),[['1',''],['2','1']])
+ assert.ok(assets.length>1)
+ assert.equal(attempts.length,assets.length+1)
+ assert.equal(new Set(attempts).size,1)
+ const meta=JSON.parse(ops[0].meta)
+ assert.equal(meta.path,undefined)
+ assert.deepEqual(JSON.parse(ops[1].meta).path,path.slice(0,1))
+ assert.deepEqual(await readSweep(ops[0],meta.from,channel,now),path)
+ assert.ok(store.saved)
+ assert.throws(()=>check({v,now},{...ops[0],meta:'{}'}),/Eraser payload/)
+ await assert.rejects(readSweep({...ops[0],chunks:ops[0].chunks.slice(1)},meta.from,channel,now),/chunk order/)
+})
+test('a permanent failure cannot falsely unlock the writer or discard the original erasure on Retry',async()=>{
+ const {CanvasStore}=await import('../dist/L5/canvas-store.js')
+ let writes=0
+ const failures=[],channel={v,async send(){writes++;throw Error('Predecessor conflict')}}
+ const store=new CanvasStore(channel,{doc:'page',rev:0,snapshotRev:0,fence:1,last:''},()=>0,e=>failures.push(e.message),()=>String(writes))
+ store.record('erase',undefined,[{a:{x:1,y:1},b:{x:1,y:4},r:2}],undefined,'point')
+ await store.flush('switch')
+ assert.equal(writes,1)
+ for(let i=0;i<v['runtime.limits.maxRetries'];i++)await store.retry()
+ assert.throws(()=>store.retry(),/Retry cap/)
+ assert.equal(writes,1+v['runtime.limits.maxRetries'])
+ assert.equal(failures.length,writes)
+ assert.ok(store.blocked)
+ assert.throws(()=>store.record('undo'),/Unsaved changes/)
+ assert.equal(store.outstanding,1)
+ assert.equal(store.exportPending()[0].mode,'point')
+})
