@@ -159,8 +159,11 @@ sealed class Atlas : Form {
                   const port=(await import('/L1/scheduler.js')).browserFrames(window);
                   for(let n=0;n<120&&!check();n++)await new Promise(ok=>port.reserve(ok));
                   if(!check())return;
-                  document.querySelector('.reading-trigger').click();
-                  Array.from(document.querySelectorAll('.reader button')).find(b=>b.textContent==='Export PNG').click();
+                  // The managed editor has no bookmark trigger. Exercise the
+                  // native PNG bridge directly after the committed ink is visible.
+                  const png=Array.from(document.querySelectorAll('.studio .reader button')).find(b=>b.textContent==='Export PNG');
+                  if(!png)throw new Error('PNG export action missing');
+                  png.click();
                 })()");
             }
             if(probe!=null&&op=="file.export"){
