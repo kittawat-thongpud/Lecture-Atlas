@@ -160,7 +160,7 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
       const modal=root.ownerDocument.querySelector('dialog:modal')
       if(device==='pen'){penSeen=true;root.ownerDocument.documentElement.dataset.stylus='seen'}
       penSeen=root.ownerDocument.documentElement.dataset.stylus==='seen'
-      arbiter.down(p,!tools.route&&tools.selected==='erase'?'eraser':'pen',snapshot,modal?'modal':composing?'editor':'canvas',penSeen)
+      arbiter.down(p,root.classList.contains('selecting')?'select':!tools.route&&tools.selected==='erase'?'eraser':'pen',snapshot,modal?'modal':composing?'editor':'canvas',penSeen)
     }
     if(!arbiter.owns(id)){
       if(active===undefined&&device!=='touch'&&e.type==='pointermove'&&!e.buttons&&!tools.route)tip.track(e)

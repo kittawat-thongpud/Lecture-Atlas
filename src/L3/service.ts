@@ -11,7 +11,8 @@ import type {Tile} from './tiles.js'
 import {InkWorker,type Plane} from './renderer.js'
 import {DecoderWorker,type DecoderFactory} from './media.js'
 export type Job=
- | {kind:'adjust';edit:Transform}
+ | {kind:'selectionMask';ids:string[]}
+ | {kind:'adjust';edit:Transform;refreshSelection?:boolean}
  | {kind:'region';box:Box}
  | {kind:'start';values:Values}
  // Ownership transfer of packed initial strokes. Do not retain these after send.
@@ -35,6 +36,7 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
   let ink:InkWorker|undefined,media:DecoderWorker|undefined
   let bitmap:ImageBitmap|undefined,last:ReturnType<InkWorker['remove']>
   let preview:ReturnType<InkWorker['scene']['prepareErase']>|undefined
+  let hidden=new Set<string>()
   let swept:number=ZERO
   async function run(job:Job):Promise<Result>{
     switch(job.kind){
@@ -55,12 +57,23 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
         return result
       }
       case 'close':media!.close(job.id);return {}
+      case 'selectionMask':
+        if(job.ids.length>cfg['runtime.limits.maxQueryCandidates'])throw Error('Selection limit')
+        hidden=new Set(job.ids)
+        return {}
       case 'tile':{
         bitmap=undefined
-        ink!.render(job.tile,job.epoch,job.plane,preview?.lookup)
+        ink!.render(job.tile,job.epoch,job.plane,hidden.size?id=>hidden.has(id)?undefined:ink!.scene.get(id):preview?.lookup)
         return bitmap?{bitmap}:{lost:true}
       }
-      case 'adjust':return {dirty:ink!.scene.adjust(job.edit).dirty}
+      case 'adjust':{
+        const dirty=ink!.scene.adjust(job.edit).dirty
+        hidden.clear()
+        if(!job.refreshSelection||job.edit.remove)return {dirty}
+        const shapes:Shape[]=[]
+        visit(job.edit.ids,validationSlice(now),id=>{shapes[shapes.length]=ink!.scene.get(id)!})
+        return {dirty,shapes}
+      }
       case 'region':{
         const results=new Map<string,Shape>()
         let bytes:number=ZERO

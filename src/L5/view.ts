@@ -152,13 +152,19 @@ export async function mount(doc:Document,host:Window,options:Options={}){
         revision++;edited('erase',result)
       }
     })
-    const adjust=async(edit:import('../L3/edit.js').Transform)=>{
+    const selectionMask=async(ids:string[],box:Box)=>{
+      await ink.send({kind:'selectionMask',ids})
+      invalidate(box)
+      void rebuild()
+    }
+    const adjust=async(edit:import('../L3/edit.js').Transform,refreshSelection=false)=>{
       if(!edit.ids.length)return
       if(eraser.busy)await eraser.drain()
-      const result=await ink.send({kind:'adjust',edit})
+      const result=await ink.send({kind:'adjust',edit,refreshSelection})
       try{command('adjust',undefined,undefined,JSON.stringify(edit))}
       catch(e){await ink.send({kind:'undo'});throw e}
       covers.ink();revision++;edited('adjust',result)
+      return result.shapes
     }
     const history=(kind:'undo'|'redo')=>{
       if(active())return
@@ -221,7 +227,7 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       options.sample?.(time,tick,state,elapsed)
     }
     services.frames.listen(scope,render)
-    return {adjust,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
+    return {adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
       metrics:()=>({commits,edits,undos,revision,leases:surfaces.leases,frames:surfaces.frames,peak:ledger.peak,
         queue:ink.depth+Number(tiling)+Number(redraw)+Number(eraser.busy),resources:scope.count,closed:signal.aborted})}
   }catch(e){close();throw e}

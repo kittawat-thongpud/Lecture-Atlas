@@ -1,5 +1,5 @@
-import {shapeKinds,shiftLayer} from './geometry.js'
-import {PCT,ZERO,ONE,TWO,HALF,RIGHT_DEG,defaults as cfg} from '../../L1/generated/registry.js'
+import {area,extent,shiftLayer} from './geometry.js'
+import {PCT,ZERO,ONE,TWO,HALF,defaults as cfg} from '../../L1/generated/registry.js'
 import {Bound} from '../../L1/bounds.js'
 import {wakeDeadline} from '../../L1/scheduler.js'
 import {demand} from '../../L1/storage/db.js'
@@ -10,8 +10,10 @@ import type {ToolRoute} from '../controls.js'
 import type {Transform} from '../../L3/edit.js'
 import type {Studio,Form,Report,Change} from './ports.js'
 import {asBlob,upload} from './imports.js'
-import {Artwork,image,make,deg,rad} from './art.js'
-import {area,Selection} from './selection.js'
+import {shapePicker} from './menus.js'
+import {Artwork,image,make} from './art.js'
+import {project,TransformPreview} from './transform.js'
+import {Selection} from './selection.js'
 import {ruler} from './ruler.js'
 import {editImage} from './photo.js'
 import {recognize} from './recognize.js'
@@ -33,7 +35,7 @@ export class Objects{
  constructor(private lib:Shelf,private v:Studio,private form:Form,private fail:Report,private tell:(s:string)=>void){
   const {d,p}=lib.current();this.p=p;this.d=d
   this.art=new Artwork(lib,v,p)
-  this.sel=new Selection(v,()=>p.items,(e,x,y)=>this.adjust(e,x,y),fail,(o,next)=>{this.remember();Object.assign(o,next);this.sel.update();void this.save().catch(fail)})
+  this.sel=new Selection(v,()=>p.items,new TransformPreview(v,this.art,fail),(e,x,y)=>this.adjust(e,x,y),fail,(o,next)=>{this.remember();Object.assign(o,next);this.sel.update();void this.save().catch(fail)})
  }
  private async load(){
   const g=new Bound(cfg['runtime.limits.maxIterations'],clock()+cfg['workers.ai.ink2TexTimeoutMs'],clock)
@@ -69,11 +71,12 @@ export class Objects{
   await this.ready
   const {v}=this
   if(v.scope.signal.aborted)return
-  if(v.metrics().queue){
+  this.sel.cancelActive()
+  if(v.metrics().queue||v.renderPending()){
    await new Promise<void>((ok,no)=>{
     const end=clock()+cfg['runtime.limits.hostTimeoutMs']
     const stop=v.services.frames.listen(v.scope,()=>{
-     if(!v.metrics().queue){stop();ok()}
+     if(!v.metrics().queue&&!v.renderPending()){stop();ok()}
      else if(clock()>end){stop();no(Error('Preview still rendering. Retry save.'))}
     })
    })
@@ -99,6 +102,15 @@ export class Objects{
   void this.ready.catch(this.fail)
   if(this.d.type==='Board')this.sel.activate()
   const act=(a:string)=>{void this.action(a,'',async()=>{}).catch(this.fail)}
+  if(this.d.type!=='Board'){
+   const extras=document.createElement('div')
+   extras.className='tool-extras'
+   extras.innerHTML=button('select','wand','Select and arrange')+button('ruler','ruler','Ruler')
+   each(Array.from(extras.querySelectorAll('button')),b=>{
+    b.ariaPressed='false';b.onclick=()=>act(b.dataset.do!)
+   })
+   v.root.querySelector('.wells')!.before(extras)
+  }
   bindEditor(this.lib,v,a=>{
    if(a==='undo'||a==='redo')void this.history(a==='undo').catch(this.fail)
    else if(a==='next'||a==='prev')document.querySelector<HTMLButtonElement>('.pageBar [data-do='+a+']')?.click()
@@ -141,19 +153,16 @@ export class Objects{
   })
  }
  private async adjust(edit:Transform,x:number,y:number){
-  await this.v.adjust(edit)
   const {items,ink}=this.sel
+  const updated=ink.length?await this.v.adjust(edit,true):undefined
   if(items.length)this.remember(!!ink.length)
   if(edit.remove)this.p.items=choose(this.p.items,o=>!items.includes(o))
-  else each(items,o=>{
-   const dx=(o.x+o.w*HALF-edit.cx)*x,dy=(o.y+o.h*HALF-edit.cy)*y
-   o.w*=x;o.h*=y;o.angle+=deg(edit.angle)
-   o.x=edit.cx+edit.dx+dx*Math.cos(edit.angle)-dy*Math.sin(edit.angle)-o.w*HALF
-   o.y=edit.cy+edit.dy+dx*Math.sin(edit.angle)+dy*Math.cos(edit.angle)-o.h*HALF
-   if(edit.color)o.color=edit.color
-  })
-  if(ink.length||edit.remove)this.sel.clear()
-  else this.sel.update()
+  else each(items,o=>Object.assign(o,project(o,edit,x,y)))
+  this.sel.preview.committed()
+  if(this.sel.items===items){
+   if(edit.remove)this.sel.clear()
+   else this.sel.select(items,updated??ink)
+  }
   await this.save()
  }
  private async insert(o:Item,replace:string[]=[]){
@@ -180,7 +189,7 @@ export class Objects{
    (o?.kind==='Card'?item('inline','edit','Edit in Board',o.value+'|'+(o.page??''))+item('jump','open','Open original',o.value+'|'+(o.page??''))+(o.display==='Slides'?item('cardPrev','left','Previous reference page')+item('cardNext','right','Next reference page'):'')+item('connect','link',this.connecting?'Connect here':'Start connection'):'')+
    item('copy','group','Copy selection')+item('flatten','open','Create image from selection')+
    (this.sel.ink.length?item('convert','pen','Convert handwriting')+item('recolor','edit','Ink properties'):'')+
-   (o?item('front','open','Bring to front')+item('raise','right','Bring forward')+item('lower','left','Send backward')+item('backward','back','Send to back'):'')+item('delete','trash','Delete selection'))
+   (o?'<hr>'+item('front','layers','Bring to front')+item('raise','up','Bring forward')+item('lower','down','Send backward')+item('backward','layers','Send to back')+'<hr>':'')+item('delete','trash','Delete selection'))
  }
  private edit(o:Item,fresh=false,original:string[]=[]){
   const text=o.kind==='Text'||o.kind==='Equation',target=o.kind==='Card'?this.lib.doc(o.value):undefined
@@ -237,10 +246,7 @@ export class Objects{
  private async crop(){
   let b:Box|undefined
   each(this.sel.items,o=>{
-   const a=rad(o.angle),x=o.x+o.w*HALF,y=o.y+o.h*HALF
-   const w=(o.w*Math.abs(Math.cos(a))+o.h*Math.abs(Math.sin(a))+o.size)*HALF
-   const h=(o.w*Math.abs(Math.sin(a))+o.h*Math.abs(Math.cos(a))+o.size)*HALF
-   const rect={left:x-w,top:y-h,right:x+w,bottom:y+h}
+   const rect=extent(o,o.size*HALF)
    b=b?union(b,rect):rect
   })
   each(this.sel.ink,o=>b=b?union(b,o.bounds):o.bounds)
@@ -259,19 +265,16 @@ export class Objects{
   const {sel,lib,p,d}=this,o=sel.items[ZERO]
   const edit={ids:transform(sel.ink,s=>s.source.id),cx:ZERO,cy:ZERO,scale:ONE,angle:ZERO,dx:ZERO,dy:ZERO}
   switch(a){
-   case 'select':sel.activate();return
-   case 'insert':show('Insert',(d.type==='Board'?item('reference','link','Document reference'):'')+
-    item('addText','note','Text')+item('equation','pen','Equation')+item('image','open','Image or GIF')+item('shape','grid','Shape')+
-    (d.type==='Canvas'?item('ruler','edit','Ruler')+item('placePdf','pdf','Insert PDF page')+item('attach','pdf','Append PDF pages'):'')+(lib.copied.length?item('pasteObjects','group','Paste editable copy'):'')+item('paste','group','Paste from clipboard'));return
+   case 'select':if(sel.selected())sel.clear();sel.activate();return
    case 'ruler':ruler(this.v);return
-   case 'shape':show('Shape',list(shapeKinds(),k=>item('shapeAdd','pen',k,k)));return
+   case 'shape':shapePicker();return
    case 'shapeAdd':{
     const obj=make(id)
     if(['Square','Circle','Star'].includes(id))obj.h=obj.w
     return this.insert(obj)
    }
    case 'addText':case 'equation':this.edit(make(a==='equation'?'Equation':'Text'),true);return
-   case 'image':show('Insert image',item('device','folder','From device')+item('camera','open','From camera'));return
+   case 'image':show('Insert image',item('device','photo','From device')+item('camera','camera','From camera'));return
    case 'device':case 'camera':upload('image/*',async files=>this.photo(files[ZERO]!),this.fail,false,a==='camera');return
    case 'properties':this.properties(o);return
    case 'resetAngle':if(o){this.remember();o.angle=ZERO;sel.update();await this.save()}return

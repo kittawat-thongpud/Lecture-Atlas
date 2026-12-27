@@ -16,12 +16,13 @@ async function check(){
   await click('[data-do=new]')
   await click('#panel [data-do=create][data-id=Canvas]')
   await click('#panel .primary')
-  await q('.settings-trigger').waitFor()
+  await q('.studio.editor-ready').waitFor()
   const button=t=>'[data-tool='+t+']'
   const dialog='.tool-config'
   const configure=()=>click('.dock [data-tool][aria-pressed=true]')
   assert.equal(await q('.dock .tip-size,.tip-feedback.visible').count(),0)
-  assert.equal(await q('.tool-strip button').count(),11)
+  assert.equal(await q('.tool-strip button').count(),13)
+  assert.equal(await q('.tool-extras [data-do=select],.tool-extras [data-do=ruler]').count(),2)
   const strip=await q('.dock').boundingBox()
   assert(Math.abs(strip.x+strip.width/2-640)<1)
   await shot('clean-dock')
@@ -142,7 +143,7 @@ async function check(){
   await q('.names[aria-label*="canvas" i]').first().waitFor()
   await p.reload()
   await click('.names[aria-label*="canvas" i]')
-  await q('.settings-trigger').waitFor()
+  await q('.studio.editor-ready').waitFor()
   await click(undo);await expect(510,400,true);await expect(640,465,true,'highlight')
   await click(redo);await expect(510,400,false);await expect(640,465,false,'highlight')
   for(const width of [800,380]){

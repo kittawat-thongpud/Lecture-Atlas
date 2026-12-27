@@ -5,6 +5,8 @@ import {$} from './icons.js'
 import {button} from './ui.js'
 export function ruler(v:Studio){
  const old=$('straightedge')
+ const buttonState=v.root.querySelector<HTMLButtonElement>('[data-do=ruler]')
+ if(buttonState)buttonState.ariaPressed=String(!old)
  if(old){old.remove();v.tools.guide=undefined;return}
  v.tools.route?.deselect()
  const r=document.createElement('div')

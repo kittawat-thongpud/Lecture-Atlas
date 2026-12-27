@@ -1,13 +1,24 @@
 import {ZERO,ONE,TWO,HALF,PCT,RIGHT_DEG,defaults as cfg,SIDES_PENTAGON,SIDES_HEXAGON,SIDES_HEPTAGON,SIDES_OCTAGON} from '../../L1/generated/registry.js'
 import {each,transform,type Item} from '../../L4/library/catalog.js'
 import type {Point} from '../../L3/ink.js'
+import type {Box} from "../../L3/rtree.js"
+export const area=(o:Item)=>({left:o.x,top:o.y,right:o.x+o.w,bottom:o.y+o.h})
+export const center=(b:Box)=>({x:(b.left+b.right)*HALF,y:(b.top+b.bottom)*HALF})
+export function extent(o:Item,pad=ZERO as number){
+ const c=center(area(o)),t=o.angle*Math.PI/(TWO*RIGHT_DEG),a=Math.abs(Math.cos(t)),b=Math.abs(Math.sin(t))
+ const x=(o.w*a+o.h*b)*HALF+pad,y=(o.h*a+o.w*b)*HALF+pad
+ return {left:c.x-x,top:c.y-y,right:c.x+x,bottom:c.y+y}
+}
 export const shapeKinds=()=>['Line','Arrow','Double arrow','Rectangle','Square','Ellipse','Circle','Semicircle','Triangle','Trapezoid','Diamond','Parallelogram','Quadrilateral','Pentagon','Hexagon','Heptagon','Octagon','Star']
 const axis=(o:Item)=>['Ellipse','Circle','Semicircle','Rectangle','Square'].includes(o.kind)
 const arrow=(o:Item)=>['Line','Arrow','Double arrow'].includes(o.kind)
-function nodes(o:Item):Point[]{
+export function nodes(o:Item):Point[]{
  if(o.nodes)return structuredClone(o.nodes)
  const a=cfg['tools.shape.minSideRatio']
- if(axis(o))return [{x:HALF,y:HALF},{x:ONE,y:HALF},{x:HALF,y:ONE}]
+ if(axis(o)){
+  const controls=[{x:HALF,y:HALF},{x:ONE,y:HALF},{x:HALF,y:ONE}]
+  return o.kind==='Rectangle'||o.kind==='Square'?controls.concat([{x:ZERO,y:ZERO},{x:ONE,y:ZERO},{x:ONE,y:ONE},{x:ZERO,y:ONE}]):controls
+ }
  if(arrow(o))return [{x:ZERO,y:HALF},{x:ONE,y:HALF}]
  if(o.kind==='Triangle')return [{x:HALF,y:ZERO},{x:ONE,y:ONE},{x:ZERO,y:ONE}]
  if(o.kind==='Trapezoid'||o.kind==='Parallelogram'||o.kind==='Quadrilateral'){
@@ -21,7 +32,7 @@ function nodes(o:Item):Point[]{
   return {x:HALF+r*Math.sin(t),y:HALF-r*Math.cos(t)}
  })
 }
-export function drawPolygon(c:CanvasRenderingContext2D,o:Item){
+export function drawPolygon(c:CanvasRenderingContext2D|Path2D,o:Item){
  if(!shapeKinds().includes(o.kind))return false
  const w=o.w,h=o.h
  if(['Ellipse','Circle','Semicircle'].includes(o.kind)){
@@ -42,10 +53,20 @@ export function drawPolygon(c:CanvasRenderingContext2D,o:Item){
  }
  return true
 }
-function reshape(o:Item,pts:Point[],index:number,dx:number,dy:number){
+export function reshape(o:Item,pts:Point[],index:number,dx:number,dy:number){
  const t=o.angle*Math.PI/(TWO*RIGHT_DEG),cos=Math.cos(t),sin=Math.sin(t),x=dx*cos+dy*sin,y=dy*cos-dx*sin
  if(axis(o)){
   if(index===ZERO){o.x+=dx;o.y+=dy;return}
+  if(index>TWO){
+   // Corners keep the opposite corner fixed, also in a rotated frame.
+   const a=pts[index]!,sx=a.x?ONE:-ONE,sy=a.y?ONE:-ONE
+   let w=Math.max(ONE,o.w+sx*x),h=Math.max(ONE,o.h+sy*y)
+   if(o.kind==='Square')w=h=Math.max(ONE,o.w+(sx*x+sy*y)*HALF)
+   const dx=(w-o.w)*HALF,dy=(h-o.h)*HALF
+   o.x+=sx*dx*cos-sy*dy*sin-dx;o.y+=sx*dx*sin+sy*dy*cos-dy
+   o.w=w;o.h=h
+   return
+  }
   const dw=index===ONE?TWO*x:ZERO,dh=index===TWO?TWO*y:ZERO
   if(o.w+dw<ONE||o.h+dh<ONE)return
   o.x-=dw*HALF;o.y-=dh*HALF;o.w+=dw;o.h+=dh
@@ -66,28 +87,16 @@ function reshape(o:Item,pts:Point[],index:number,dx:number,dy:number){
   o.nodes=transform(raw,p=>({x:(p.x-l)/o.w,y:(p.y-top)/o.h}))
  }
 }
-export function handles(root:HTMLElement,o:Item,zoom:()=>number,apply:(next:Item)=>void){
- const pts=nodes(o)
- each(pts,(p,i)=>{
-  const b=document.createElement('span')
-  b.className='joint';b.title=axis(o)?['Move center','Horizontal radius','Vertical radius'][i]!:'Point '+(i+ONE)
+export function joints(root:HTMLElement,o:Item,create=false){
+ if(!shapeKinds().includes(o.kind))return
+ each(nodes(o),(p,i)=>{
+  const b=create?document.createElement('span'):root.querySelector<HTMLElement>('[data-handle="joint-'+i+'"]')!
+  if(create){
+   b.className='joint';b.dataset.handle='joint-'+i
+   b.title=axis(o)?['Move center','Horizontal radius','Vertical radius','Top left','Top right','Bottom right','Bottom left'][i]!:arrow(o)?(i?'End point':'Start point'):'Point '+(i+ONE)
+   root.append(b)
+  }
   b.style.left=p.x*PCT+'%';b.style.top=p.y*PCT+'%'
-  root.append(b)
-  let origin:PointerEvent|undefined
-  b.onpointerdown=e=>{e.stopPropagation();origin=e;b.setPointerCapture(e.pointerId)}
-  b.onpointermove=e=>{
-   if(origin)b.style.translate=(e.clientX-origin.clientX)+'px '+(e.clientY-origin.clientY)+'px'
-  }
-  b.onpointercancel=()=>{origin=undefined;b.style.translate=''}
-  b.onpointerup=e=>{
-   if(!origin)return
-   const dx=e.clientX-origin.clientX,dy=e.clientY-origin.clientY
-   b.style.translate='';origin=undefined
-   if(!dx&&!dy)return
-   const next=structuredClone(o)
-   reshape(next,pts,i,dx/zoom(),dy/zoom())
-   apply(next)
-  }
  })
 }
 export function shiftLayer(items:Item[],selection:Item[],forward:boolean){

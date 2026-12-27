@@ -1,0 +1,115 @@
+/* Shared document controls. Leave standalone studio and its host integrations intact. */
+#app .studio:has(header strong[role=button]) header.rail{max-width:calc(100% - 185px);padding-inline:8px}
+#app .studio:has(header strong[role=button]) .emblem{display:none}
+#app .studio header strong[role=button]{padding-inline:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app .studio header strong[role=button]::after,#desk .docTitle::after{content:"";display:inline-block;width:16px;height:16px;margin-left:9px;vertical-align:-2px;background:currentColor;opacity:.65;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linejoin='round' d='M4 16 16 4q1-1 2 0l2 2q1 1 0 2L8 20l-5 1zM14 6l4 4M4 16l4 4'/%3E%3C/svg%3E") center/contain}
+#desk .editBar,#desk .pageBar,#desk .quick{box-shadow:0 3px 14px #21254610,0 1px 3px #21254608}
+#desk .editBar,#desk .pageBar{z-index:4}
+#desk .editBar{right:var(--gap,12px);top:calc(var(--bar) + 8px)}
+#desk [data-do=insert].secondary{background:var(--selected);color:var(--blue);font-weight:650;gap:6px}
+#desk .editBar [data-do=options] .ic{transform:rotate(90deg)}
+#desk .pageBar [data-id=pages]{font-variant-numeric:tabular-nums;gap:8px}
+#desk .pageBar [data-do=pageAdd]{color:var(--blue);background:var(--selected)}
+#desk .pageBar button:disabled{opacity:.35}
+#app .tool-extras{display:flex;align-items:center;flex:none;border-left:1px solid color-mix(in srgb,var(--ink) 14%,transparent);gap:2px;padding-left:5px}
+#app .tool-extras button{position:relative;width:var(--target);height:var(--target);padding:0}
+#app .tool-extras svg{width:calc(var(--target)*var(--fill));height:auto;fill:color-mix(in srgb,var(--accent) 20%,transparent);stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+#app .tool-extras [data-do=ruler] svg{fill:#77cbef50}
+#app .tool-extras [aria-pressed=true] svg{color:var(--accent)}
+#app .studio.selecting .dock [data-tool]::before,#app .studio.selecting .dock [data-tool]::after{opacity:0}
+#app .studio.selecting .dock [data-tool] svg{transform:none}
+#app .studio.selecting .lui-ink{cursor:crosshair}
+#desk #context .quick{position:fixed;left:0;top:0;will-change:transform}
+#desk #context:has(.transforming) .quick{visibility:hidden}
+#desk .selection small{rotate:var(--counter,0deg)}
+#desk .selection.inner-rotate .rotate{top:18px}
+#desk .shape-picker canvas{width:28px;height:28px;pointer-events:none;flex:none}
+#desk .selection small:not(:empty){white-space:nowrap;top:calc(100% + 14px);font-variant-numeric:tabular-nums;padding:5px 10px;left:50%;translate:-50% 0}
+#desk .quick [data-do=delete],#desk dialog [data-do=delete]:is(.item,.item .ic){color:#d65363}
+#desk .selection .resize{cursor:nwse-resize}
+#desk .selection .joint{touch-action:none}
+#desk .selection.transforming .joint{cursor:grabbing}
+#app .paper .line-preview{pointer-events:none;position:absolute;inset:0;width:1px;height:1px;overflow:visible;transform-origin:0 0;will-change:transform}
+#app .paper canvas.lifted-ink{will-change:transform;right:auto;bottom:auto}
+#app dialog.reader[data-section] :is(h3,section,[data-canvas]>label,[data-canvas]>:nth-child(n+5)),
+#app dialog.reader[data-section=views] [data-canvas],
+#app dialog.reader[data-section]:not([data-section=views]) :is(nav,div:has(>[data-pin])),
+#app dialog.reader[data-section=toolbar] div:has(>[data-element]),
+#app dialog.reader[data-section=elements] div:has(>[data-first]){display:none}
+#desk dialog:is(.document-menu,.page-picker){position:fixed;inset:auto;margin:0;max-height:calc(100dvh - 24px);border:1px solid var(--line);border-radius:18px;box-shadow:0 10px 34px #13214723,0 2px 7px #1321470e}
+#desk dialog:is(.document-menu,.page-picker)::backdrop{background:transparent;backdrop-filter:none}
+#desk dialog.document-menu{top:calc(var(--anchor-y,120px) + 10px);right:clamp(12px,var(--anchor-right,12px),calc(100vw - 310px));width:min(282px,calc(100vw - 24px));max-height:calc(100dvh - var(--anchor-y,120px) - 22px)}
+#desk .document-menu .frame{padding:7px}
+#desk .document-menu header{display:none}
+#desk .document-menu .item{padding:9px 13px;min-height:46px;font-size:15px;gap:14px;border-radius:11px}
+#desk .document-menu hr{margin:6px 10px}
+#desk .document-menu .item .ic{width:21px;height:21px;stroke-width:1.7}
+#desk .document-menu button:focus:not(:focus-visible){outline:none}
+#desk dialog.shape-picker{width:min(530px,95vw)}
+#desk dialog.shape-picker form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:6px}
+#desk dialog.shape-picker .item{background:var(--hover);font-size:14px;gap:8px}
+#desk dialog.page-picker{bottom:78px;right:12px;width:min(372px,calc(100vw - 24px));max-height:calc(100dvh - 95px)}
+#desk .page-picker .frame{padding:14px 16px}
+#desk .page-picker header{margin:0 0 10px 4px}
+#desk .page-picker h2{font-size:20px}
+#desk .layoutSwitch{display:flex;padding:4px;border-radius:13px;background:var(--hover);gap:4px}
+#desk .layoutSwitch .viewMode{flex:1;min-height:40px;font-size:14px;gap:7px;white-space:nowrap;font-weight:550;color:var(--quiet)}
+#desk .layoutSwitch .viewMode[aria-pressed=true]{color:var(--blue);background:var(--sheet);box-shadow:0 1px 4px #1526571a}
+#desk .layoutSwitch .ic{height:18px;width:18px}
+#desk .slides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;overflow:auto;overscroll-behavior:contain;max-height:min(47vh,calc(100dvh - 312px));min-height:100px;padding:5px;margin:14px -2px 0}
+#desk .slides .card{min-width:0;box-shadow:none;background:transparent;border:none;padding:0;overflow:visible}
+#desk .slides .thumb{display:block;width:100%;height:auto;aspect-ratio:1.3;border-radius:9px;border:1px solid var(--line);background:var(--hover);padding:5px;overflow:hidden;transform:none}
+#desk .slides .thumb.selected{box-shadow:0 0 0 2px var(--blue);border-color:var(--sheet);background:var(--selected)}
+#desk .slides .pageName{margin:3px 0 0 4px;align-items:center}
+#desk .slides .selected+.pageName{color:var(--blue);font-weight:650}
+#desk .slides .pageName button{min-width:36px;min-height:36px;width:36px;height:36px}
+#desk .slides .poster canvas{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
+#desk .slides .thumb.selected{outline:none}
+#desk.flowing{grid-template-columns:minmax(0,1fr)}
+#desk.flowing aside{display:none}
+#desk.flowing.drawer aside{visibility:visible;display:flex;position:fixed;inset:0 auto 0 0;width:min(280px,85vw);z-index:20}
+#desk .flow-stack .flow-controls input[type=color]{border:0;background:none;width:36px;height:34px;cursor:pointer}
+#desk .flow-stack .flow-controls input[type=color]::-webkit-color-swatch{border-radius:8px;border:1px solid var(--line)}
+#desk .flow-stack .flow-controls input[type=range]{accent-color:var(--blue)}
+body:has(#desk.drawing) #app .studio:not(.editor-ready) :is(header.rail,.dock,.zoom){visibility:hidden}
+body:has(#app .studio:not(.editor-ready)) #desk.drawing :is(.editBar,.pageBar){visibility:hidden}
+#desk .slides .poster img,#desk .continuous .poster img{background:transparent}
+#desk .slideActions{display:flex;align-items:center;gap:4px;padding-top:12px;border-top:1px solid var(--line);margin-top:8px;flex-wrap:wrap}
+#desk .slideActions:empty{display:none}
+#desk .slideActions [data-do=views]{margin-left:auto}
+#desk .flow-stack{padding:0 12px 90px;max-width:1000px;margin:auto}
+#desk .flow-stack .continuous{padding-top:14px}
+#desk .flow-stack .card{padding:0;border-radius:5px}
+#desk .flow-stack .pageName{margin:0;align-items:center;padding:0 12px}
+#desk .flow-stack .flow-controls{border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);width:max-content;max-width:100%;margin:auto;top:10px;padding:6px 14px}
+#desk dialog.page-setup{width:min(620px,95vw)}
+#desk .page-setup .paper-form,#desk .page-setup .dimensions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+#desk .page-setup .dimensions{gap:12px}
+#desk .page-setup h3{font-size:14px;margin:18px 0 10px}
+#desk .page-setup :is(input,select){max-width:100%;min-width:0}
+#desk .page-setup details{padding-top:6px;margin-top:12px;border-top:1px solid var(--line)}
+#desk .paper-demo{--height:158px;height:calc(var(--height) + 28px);display:grid;place-items:center;padding:14px;border-radius:14px;background:var(--hover)}
+#desk .paper-demo div{position:relative;box-shadow:0 2px 7px #1422441f;max-height:100%;border-radius:3px;overflow:hidden}
+#desk .paper-demo div:before{content:"";position:absolute;inset:0;background-size:14px 14px}
+#desk .paper-demo [data-rule=Grid]:before{background-image:linear-gradient(#8291ad52 1px,transparent 1px),linear-gradient(90deg,#8291ad52 1px,transparent 1px)}
+#desk .paper-demo [data-rule=Lines]:before{background-image:linear-gradient(#8291ad52 1px,transparent 1px)}
+#desk .paper-demo [data-rule=Dots]:before{background-image:radial-gradient(#8291ad88 1px,transparent 1px)}
+#desk .paper-colors{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+#desk .paper-colors button,#desk .paper-colors input[type=color]{background:var(--sample);width:100%;min-width:0;min-height:34px;height:34px;margin:0;padding:0;box-shadow:inset 0 0 0 1px var(--line);border:0;border-radius:9px}
+#desk .paper-colors input[type=color]{background:linear-gradient(120deg,#fbcd76,#ed88b4,#9097ff,#7ce7d0);padding:4px;cursor:pointer}
+#desk .paper-colors button[aria-pressed=true]{outline:2px solid var(--blue);outline-offset:2px}
+@media(max-width:600px){
+ #desk .page-setup .paper-form{grid-template-columns:1fr;gap:10px}
+ #desk .paper-demo{--height:100px}
+ #desk .editBar{top:58px;right:6px}
+ #app .studio:has(header strong[role=button]) header.rail{width:max-content;top:58px}
+ #app .tool-extras{padding:0;gap:0}
+ #app .studio .tool-strip{flex-wrap:wrap;justify-content:center;gap:0}
+ #app .studio .tool-strip :is([data-tool],.tool-extras button){min-width:0;width:min(var(--target),calc((100vw - 38px)/8));padding:0}
+ #desk .layoutSwitch .viewMode{padding:4px;font-size:13px}
+}
+
+#app .studio :is(.dock,header.rail,.zoom){z-index:3}
+#desk.drawing.drawer{z-index:5}
+#desk .page-setup .paper-form label{display:grid;grid-template-columns:1fr;gap:6px;font-weight:550;margin:0 0 13px}
+#desk .page-setup .paper-form :is(input[type=number],select){height:40px;width:100%;padding:6px 10px;background:var(--sheet);border:1px solid var(--line);border-radius:10px;color:var(--ink)}

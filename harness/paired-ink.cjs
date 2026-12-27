@@ -28,7 +28,7 @@ async function test(browser,url,modern,count,pass){
   await p.locator('[data-do=new]:visible').first().click()
   await p.locator('#panel [data-do=create][data-id=Canvas]').click()
   await p.locator('#panel .primary').click()
-  await p.locator('.studio .settings-trigger').waitFor()
+  await p.locator('.studio.editor-ready').waitFor()
  }else{
   for(const name of ['New','New Canvas'])await p.getByRole('button',{name,exact:true}).click()
   await p.locator('.lui-ink').waitFor()

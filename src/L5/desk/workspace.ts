@@ -45,12 +45,14 @@ export async function workspace(ports:Ports){
  const imports=new Imports(lib,ports,warn,async()=>{await draw()})
  async function draw(){
   cancelCards?.();ui.stopGrid()
+  if(s.mode==='pages')s.mode='read'
   frame(lib)
   drawInlineName()
   $('main').replaceChildren();$('main').scrollTop=ZERO
   const ink=s.mode==='read'&&!!lib.active&&!['Note','HTML'].includes(lib.current().d.type)
+  desk.classList.toggle('flowing',s.mode==='long')
   desk.classList.toggle('drawing',ink);$('app').hidden=!ink
-  if(s.mode==='read'||s.mode==='pages'||s.mode==='long'){
+  if(s.mode==='read'||s.mode==='long'){
    if(!lib.active||!lib.doc(lib.active.id)){s.mode='library';ui.draw();return}
    await editor.show()
   }else ui.draw()
@@ -129,6 +131,7 @@ export async function workspace(ports:Ports){
  async function action(a:string,id:string){
   const d=lib.doc(id)!
   if(a==='side'){drawer();return}
+  if(a==='go'&&id==='pages')return editor.action('pages','',change)
   if(a==='dismiss'){panel.close();return}
   if(a==='retry'){panel.close();await editor.flush();await lib.save();tell('Saved');return}
   if(a==='submit'&&apply){const fn=apply;apply=undefined;try{await fn()}catch(e){apply=fn;throw e}if(!apply)panel.close();return}
@@ -205,7 +208,7 @@ export async function workspace(ports:Ports){
   }
  }
  function drawer(show?:boolean){
-  if(matchMedia('(max-width:900px)').matches||desk.classList.contains('drawing')){
+  if(matchMedia('(max-width:900px)').matches||desk.classList.contains('drawing')||desk.classList.contains('flowing')){
    const open=show??!desk.classList.contains('drawer')
    desk.classList.toggle('drawer',open);desk.querySelector<HTMLElement>('.work')!.inert=open;$('app').inert=open
   }else desk.classList.toggle('fold',show===undefined?!desk.classList.contains('fold'):!show)
@@ -277,7 +280,7 @@ function gestures(lib:Shelf,drawer:(show:boolean)=>void,dispatch:(a:string,id:st
   if(!a||!b)return
   if(a.entry&&b.folder!==undefined)dispatch('put',a.entry+'|'+b.folder)
   if(a.tab&&b.group)dispatch('addTab',a.tab+'|'+b.group)
-  if(a.page&&b.page)dispatch('reorder',a.page+'|'+b.page)
+  if(a.page&&b.page&&a.page!==b.page)dispatch('reorder',a.page+'|'+b.page)
   if(a.tab&&b.tab)void change(()=>{
    const g=lib.g,from=choose(g.tabs,t=>t.id===a.tab)[ZERO]!,to=choose(g.tabs,t=>t.id===b.tab)[ZERO]!
    const i=g.tabs.indexOf(to),other=choose(g.tabs,t=>t!==from)
@@ -292,13 +295,13 @@ function gestures(lib:Shelf,drawer:(show:boolean)=>void,dispatch:(a:string,id:st
  desk.ondragover=e=>{if(source){e.preventDefault();aim(e.clientX,e.clientY)}}
  desk.ondrop=e=>{e.preventDefault();drop()};desk.ondragend=reset
  desk.onpointerdown=e=>{
-  if(e.pointerType!=='touch'||modal().open)return
+  if(e.pointerType!=='touch'||modal().open&&!modal().classList.contains('page-picker'))return
   start=e
   const el=(e.target as HTMLElement).closest<HTMLElement>('[draggable=true]')
   if(!el)return
   stop=wakeDeadline(cfg['input.gestures.holdMs'],()=>{
    source=el;el.setPointerCapture(e.pointerId)
-   ghost=document.createElement('span');ghost.className='ghost';ghost.textContent=el.textContent;desk.append(ghost);aim(e.clientX,e.clientY)
+   ghost=document.createElement('span');ghost.className='ghost';ghost.textContent=el.textContent;(el.closest('dialog')??desk).append(ghost);aim(e.clientX,e.clientY)
   })
  }
  desk.onpointermove=e=>{
@@ -313,7 +316,7 @@ function gestures(lib:Shelf,drawer:(show:boolean)=>void,dispatch:(a:string,id:st
    else if(target===source&&source?.dataset.entry)dispatch('details',source.dataset.entry)
    else drop()
   }
-  else if(start){
+  else if(start&&!modal().open){
    const dx=e.clientX-start.clientX,limit=cfg['input.gestures.sidebarSwipePx']
    if(Math.abs(dx)>limit&&Math.abs(dx)>Math.abs(e.clientY-start.clientY)&&(start.clientX<limit||$('side').contains(start.target as Node)))drawer(dx>ZERO)
   }

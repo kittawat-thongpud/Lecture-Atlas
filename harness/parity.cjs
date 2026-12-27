@@ -17,7 +17,7 @@ async function test(){
  const act=async (action,id)=>{await idle();await q((await q('#panel').isVisible()?'#panel ':'')+'[data-do="'+action+'"]'+(id?'[data-id="'+id+'"]':'')+':visible').first().click();await idle()}
  const submit=async()=>{await q('#panel .primary').last().click();await q('#panel').waitFor({state:'hidden'});await idle()}
  const make=async type=>{await act('new');await act('create',type);await submit()}
- const canvas=async()=>{await make('Canvas');await q('.settings-trigger').waitFor()}
+ const canvas=async()=>{await make('Canvas');await q('.studio.editor-ready').waitFor()}
  const draw=async()=>{await p.mouse.move(440,410);await p.mouse.down();await p.mouse.move(710,480,{steps:18});await p.mouse.up();await p.waitForTimeout(240)}
  try{
  if(phase==='F1'){
@@ -76,7 +76,7 @@ async function test(){
   await p.mouse.move(b.x+128,b.y+170);await p.mouse.down();await p.mouse.move(b.x+380,b.y+200,{steps:15});await p.mouse.up()
   await q('.continuous .thumb.selected').first().waitFor()
   await p.waitForTimeout(400)
-  await act('go','read');await q('.settings-trigger').waitFor()
+  await act('go','pages');await act('go','read');await q('.studio.editor-ready').waitFor()
   await p.waitForFunction(()=>{const c=document.querySelector('[data-layer=committed]');return c&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0)})
   await act('insert');await act('addText');await q('#words').fill('One Two')
   await q('#words').evaluate(el=>el.setSelectionRange(0,3));await p.keyboard.press('Control+b')
@@ -119,7 +119,7 @@ async function test(){
   await rendered(a).filter({hasText:'loaded lesson'}).waitFor();evidence.legacy.push('external lesson script')
   await make('HTML');await q('#body').fill(lesson);await rendered(p).filter({hasText:'offline'}).waitFor()
   await act('source');assert(await q('#body').isHidden());await act('reload');await act('source')
-  await act('allowHost');await q('[name=origin]').fill('https://course.example.test/');await submit()
+  await act('options');await act('allowHost');await q('[name=origin]').fill('https://course.example.test/');await submit()
   await rendered(p).filter({hasText:'loaded lesson'}).waitFor()
   await act('go','library');await canvas();await act('pageAdd');await act('go','library')
   await make('Board');await act('insert');await act('reference')
@@ -190,7 +190,7 @@ async function test(){
   await a.locator('[data-action="leave-board"]').waitFor()
   evidence.legacy.push('same .atlas opens')
   const pick=p.waitForEvent('filechooser');await act('import');await (await pick).setFiles(archive)
-  const open=async()=>{await q('.names[aria-label*="canvas" i]').first().click();await q('.settings-trigger').waitFor()}
+  const open=async()=>{await q('.names[aria-label*="canvas" i]').first().click();await q('.studio.editor-ready').waitFor()}
   await open();await act('go','library');await p.reload();await open()
   function spot(){
    const c=document.querySelector('[data-layer=committed]')
@@ -237,7 +237,7 @@ async function test(){
   await act('new');await act('create','Folder');await submit()
   await q('.names[aria-label="Untitled Canvas"]').focus();await p.keyboard.press('Control+x')
   await q('.names[aria-label="Untitled Folder"]').click();await idle();await p.keyboard.press('Control+v')
-  await q('.names[aria-label="Untitled Canvas"]').click();await q('.settings-trigger').waitFor()
+  await q('.names[aria-label="Untitled Canvas"]').click();await q('.studio.editor-ready').waitFor()
   await p.waitForFunction(()=>{const c=document.querySelector('[data-layer=committed]');return c&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0)})
   await act('options');await act('paper');await q('select[name=profile]').selectOption('A4');await q('select[name=orientation]').selectOption('Portrait')
   assert.equal(await q('[name=anchor] option').count(),9);assert(+await q('[name=w]').inputValue()<+await q('[name=h]').inputValue())

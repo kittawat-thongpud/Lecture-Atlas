@@ -71,7 +71,7 @@ async function open(p,m){
  await p.reload()
  if(m){
   await p.locator('.names[aria-label="Inked"]').first().click()
-  await p.waitForFunction(()=>document.querySelector('#panel[open]')||document.querySelector('.studio .settings-trigger')&&document.querySelector('#desk[aria-busy=false]'))
+  await p.waitForFunction(()=>document.querySelector('#panel[open]')||document.querySelector('.studio.editor-ready')&&document.querySelector('#desk[aria-busy=false]'))
   if(await p.locator('#panel[open]').count())throw Error(await p.locator('#panel').innerText())
  }else{
   await p.locator('[data-item-id="jitter-book/2"] .lc-doc-open').click()

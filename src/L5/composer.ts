@@ -17,7 +17,7 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
   const data=await db.load()
   const reader=reading(doc,host,openPdf,now,setup.savePng,opts?.key)
   let view=await mount(doc,host,{address,...(opts?{size:opts.size,fail:opts.fail}:{}),config:data.layers,commit:reader.commit,moved:reader.moved})
-  await reader.attach(view)
+  let openTools=await reader.attach(view,!!opts)
   const model=new ComposerModel(view.context,data,now)
   doc.body.append(doc.querySelector<HTMLTemplateElement>('#settings')!.content.cloneNode(true))
   const dialog=doc.querySelector<HTMLDialogElement>('#composer')!
@@ -189,7 +189,8 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
     const path=doc.createElementNS(svg.namespaceURI,'path')
     path.setAttribute('d','M4 6h4m4 0h8M4 12h10m4 0h2M4 18h2m4 0h10M8 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0')
     svg.append(path);trigger.append(svg)
-    view.root.querySelector('header')!.append(trigger)
+    if(!opts)view.root.querySelector('header')!.append(trigger)
+    view.root.classList.add('editor-ready')
     trigger.onclick=()=>{
       dialog.dataset.pane='list'
       dialog.style.cssText=view.root.style.cssText
@@ -210,7 +211,7 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
         await view.writer?.closed
         view=await mount(doc,host,{address,...(opts?{size:opts.size,fail:opts.fail}:{}),application:view.services,config:model.data.layers,commit:reader.commit,moved:reader.moved})
         pilots=prepare()
-        await reader.attach(view)
+        openTools=await reader.attach(view,!!opts)
         view.cam.set(zoom,{x:ZERO,y:ZERO},false);view.cam.x=x;view.cam.y=y;view.invalidate()
         revision=model.data.revision;attach()
       }catch(e){error(e);return}finally{writing=false;btn('close').disabled=false}
@@ -225,7 +226,7 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
     if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)void close()
   }
   attach()
-  return {get view(){return view},async drain(){
+  return {get view(){return view},configure:()=>trigger.click(),openTools:(section:string)=>openTools(section),async drain(){
     if(writing||model.current||view.active())throw Error('Finish editing before switching')
     await view.settle()
     if(view.writer?.blocked)await view.writer.retry()

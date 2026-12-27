@@ -67,13 +67,34 @@ export function cover(d:Entry,p=d.pages[ZERO]!){
  const label=d.type==='Note'||d.type==='HTML'?`<span class="excerpt">${E(d.body.slice(ZERO,cfg['runtime.limits.maxPatchEntries']))}</span>`:''
  return `<span class="poster" style="background-color:${E(d.color||p.paper)}">${label||kind(d)}<img alt="" loading="lazy" data-asset="${E(id)}"></span>`
 }
+// Some Android WebViews drop thin strokes when sampling a page directly
+// into a small tile. Downsample each visible thumbnail once at decode time.
+async function thumbnail(img:HTMLImageElement,blob:Blob){
+ const ratio=Number(img.dataset.ratio)
+ const edge=cfg['render.pipeline.tileSizePx']
+ const resizeWidth=Math.max(ONE,Math.round(edge*Math.min(ONE,ratio)))
+ const resizeHeight=Math.max(ONE,Math.round(edge/Math.max(ONE,ratio)))
+ const bitmap=await createImageBitmap(blob,{resizeWidth,resizeHeight,resizeQuality:'high'})
+ try{
+  if(!img.isConnected)return
+  const canvas=document.createElement('canvas')
+  canvas.width=resizeWidth;canvas.height=resizeHeight
+  const c=canvas.getContext('2d')!
+  c.imageSmoothingQuality='high'
+  c.drawImage(bitmap,ZERO,ZERO,resizeWidth,resizeHeight)
+  canvas.setAttribute('aria-hidden','true');img.replaceWith(canvas)
+ }finally{bitmap.close()}
+}
 export function assets(lib:Shelf,parent:HTMLElement){
  const obs=new IntersectionObserver(entries=>each(entries,({target,isIntersecting})=>{
   const img=target as HTMLImageElement
   if(!isIntersecting)return
   obs.unobserve(img)
-  void lib.blob(img.dataset.asset!).then(blob=>{
+  void lib.blob(img.dataset.asset!).then(async blob=>{
    if(!blob||!img.isConnected)return
+   if(img.dataset.ratio){
+    try{await thumbnail(img,blob);return}catch{/* Keep the ordinary poster on limited WebViews. */}
+   }
    img.onload=img.onerror=()=>URL.revokeObjectURL(img.src)
    img.src=URL.createObjectURL(blob)
   })

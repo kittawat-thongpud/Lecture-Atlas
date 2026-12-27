@@ -1,6 +1,6 @@
 import {textLayer} from './pdftext.js'
 import {htmlPreview} from './ui.js'
-import {ZERO,ONE,TWO,defaults as cfg,DEFAULT_WIDTH,paperSizes} from '../../L1/generated/registry.js'
+import {ZERO,ONE,defaults as cfg} from '../../L1/generated/registry.js'
 import {demand} from '../../L1/storage/db.js'
 import {Shelf,page,add,clock,uuid,choose,transform,each,type Entry,type Link,type Page} from '../../L4/library/catalog.js'
 import {wakeDeadline} from '../../L1/scheduler.js'
@@ -11,10 +11,12 @@ import {outline,type OpenPdf} from '../reader.js'
 import {upload,range,raster,asBlob} from './imports.js'
 import {Objects} from './objects.js'
 import {output} from './output.js'
-import {assets,cover,list,cmd,button,input,item,select,field,show,modal} from './ui.js'
+import {list,cmd,button,input,item,field,show,modal} from './ui.js'
 import {$,I,E,kind} from './icons.js'
 import {appendPdf,duplicate} from './pages.js'
 import type {Ports,Studio,Form,Change,Report} from './ports.js'
+import {pagePicker,pager,menuButtons,flowLayout,optionsMenu,insertMenu} from './menus.js'
+import {pageSettings} from './page-setup.js'
 import {continuous} from './continuous.js'
 export class Editor{
  private finishFlow:(()=>Promise<void>)|undefined
@@ -56,7 +58,7 @@ export class Editor{
  }
  private writing(d:Entry){
   const html=d.type==='HTML',t=this.lib.active!
-  $('main').innerHTML=`<div class="writing"><div class="toolbar">${button('back','back','Back')}${kind(d)}${button('edit','',d.title,d.id,'docTitle clip')}<span class="flex"></span>${html?button('source','list','Show or hide source')+button('reload','restore','Reload preview')+button('allowHost','link','Lesson resources'):''}${button('textUndo','restore','Undo')}${button('textRedo','right','Redo')}${button('link','link','Insert reference')}${button('references','group','Links and backlinks',d.id)}${button('output','import','Export')}${button('details','more','Details',d.id)}</div>
+  $('main').innerHTML=`<div class="writing"><div class="toolbar">${kind(d)}${button('edit','',d.title,d.id,'docTitle clip')}${button('textUndo','restore','Undo')}${button('textRedo','right','Redo')}<span class="flex"></span>${html?button('source','list','Show or hide source')+button('reload','restore','Reload preview'):''}${menuButtons()}</div>
    <div class="references"></div><div class="compose"><textarea id="body" placeholder="${html?'Write HTML here…':'Start writing…'}" aria-label="Document content"></textarea>${html?'<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="HTML preview"></iframe>':''}</div></div>`
   const area=$('body') as HTMLTextAreaElement,frame=$('main').querySelector('iframe')
   area.value=d.body;area.scrollTop=t.scroll
@@ -80,26 +82,24 @@ export class Editor{
  }
  async show(){
   const {lib}=this,{d,p,t}=lib.current(),m=lib.s.mode
-  if(m==='pages'||m==='long'){
-   const flow=m==='long'
-   $('main').innerHTML=`<div class="library"><div class="top"><div class="groupHead">${button('go','back','Back to document','read')}<h1>${E(d.title)}</h1></div><div class="row">${cmd('go',flow?'grid':'list',flow?'Page grid':'Continuous',flow?'pages':'long')}${d.type==='Canvas'?cmd('pageAdd','plus','Blank page','','primary'):''}${button('undoPage','restore','Undo page change')}</div></div>
-    <div class="subhead"><h2>${flow?'Continuous':'Page grid'}</h2><small>${d.pages.length} pages</small></div><div class="${flow?'continuous':'grid'}">${list(d.pages,(o,i)=>`<article class="card" data-page="${o.id}" draggable="${d.type==='Canvas'}">${button('page','','Page '+(i+ONE),o.id,'thumb '+(p===o?'selected':''),cover(d,o))}<div class="pageName">${o.mark?E(o.mark):'Page '+(i+ONE)}${button('pageMenu','more','Page options',o.id)}</div></article>`)}</div></div>`
-   each(Array.from($('main').querySelectorAll<HTMLElement>('.thumb')),(el,i)=>{const o=d.pages[i]!;el.style.aspectRatio=String(o.w/o.h)})
-   this.cleanup=assets(lib,$('main'))
-   if(flow&&d.type==='Canvas')this.finishFlow=continuous(lib,$('main').querySelector<HTMLElement>('.continuous')!,this.warn)
-   $('main').querySelector('.selected')?.scrollIntoView({block:'nearest'})
+  if(m==='long'){
+   const {root,cleanup}=flowLayout(lib)
+   this.cleanup=cleanup
+   if(d.type==='Canvas')this.finishFlow=continuous(lib,root,this.warn)
+   root.querySelector('.selected')?.scrollIntoView({block:'center'})
    return
   }
   if(d.type==='HTML'||d.type==='Note'){this.writing(d);return}
   const file=p.source?await lib.blob(p.source):undefined
   const base=file?await raster(this.ports.openPdf,file,p.number!,p.w):undefined
   const board=d.type==='Board'
-  $('main').innerHTML=`<div class="editBar">${button('back','back','Back')}${button('select','group','Select and arrange')}${cmd('insert','plus','Insert')}${button('options','more','Document menu')}</div>
-   <div class="pageBar">${board?cmd('present','open','Present'):button('prev','left','Previous page')+cmd('go','grid',(d.pages.indexOf(p)+ONE)+' / '+d.pages.length,'pages')+button('next','right','Next page')+(d.type==='Canvas'?button('pageAdd','plus','Blank page'):'')}</div><div id="context"></div>`
+  $('main').innerHTML=`<div class="editBar">${menuButtons()}</div>${pager(d,p)}<div id="context"></div>`
   const ready=(view:Studio)=>{
    view.root.classList.toggle('board',board)
    const label=view.root.querySelector('strong')!
    label.textContent=d.title;label.onclick=()=>this.editName(d)
+   label.tabIndex=ZERO;label.setAttribute('role','button');label.title='Rename and edit tags'
+   label.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();this.editName(d)}}
    const paper=view.root.querySelector<HTMLElement>('.paper')!
    paper.style.backgroundColor=p.paper;paper.dataset.rule=p.rule
    if(base){base.className='pdfBase';paper.prepend(base)}
@@ -121,7 +121,8 @@ export class Editor{
   const lib=this.lib
   if(a==='references'){await this.links(lib.doc(id)!);return}
   const {d,p,t}=lib.current(),index=d.pages.indexOf(p),pageBy=(key:string)=>lib.pageOf(d,key)
-  const goto=(o:Page)=>change(()=>{t.page=o.id;lib.s.mode='read'})
+  const goto=(o:Page,single=false)=>change(()=>{t.page=o.id;if(single||lib.s.mode!=='long')lib.s.mode='read'})
+  const pages=()=>pagePicker(lib,!!this.undo.get(d.id)?.length)
   const back=async()=>{
    await change(()=>{
    const x=lib.s.trail.pop()
@@ -176,20 +177,22 @@ export class Editor{
      add(trail,{...t,g:lib.g.id});lib.openTab(x,key)
     })
    }
+   case 'pages':await this.flush();pages();return
+   case 'openSheet':return goto(pageBy(id),true)
    case 'page':return goto(pageBy(id))
    case 'prev':case 'next':{const o=d.pages[index+(a==='next'?ONE:-ONE)];if(o)return goto(o);return}
-   case 'pageMenu':show('Page options',item('page','open','Open',id)+item('bookmark','star','Bookmark',id)+(d.type==='Canvas'?item('duplicate','group','Duplicate',id)+item('pageRemove','trash','Delete page',id):''));return
-   case 'bookmark':this.form('Bookmark',input('Title',pageBy(id).mark??'Page '+(d.pages.indexOf(pageBy(id))+ONE)),'Save',()=>change(()=>{pageBy(id).mark=field('name')}));return
+   case 'pageMenu':show('Page options',item('openSheet','open','Open single page',id)+item('bookmark','edit','Name page',id)+(d.type==='Canvas'?item('duplicate','group','Duplicate',id)+(d.pages.length>ONE?item('pageRemove','trash','Delete page',id):''):''));return
+   case 'bookmark':this.form('Name page',input('Title',pageBy(id).mark??'Page '+(d.pages.indexOf(pageBy(id))+ONE)),'Save',()=>change(()=>{pageBy(id).mark=field('name')}));return
    case 'pageRemove':demand(d.pages.length>ONE,'Keep at least one page');this.form('Delete page?','<p>You can undo this from the page grid.</p>','Delete',()=>change(()=>{
     this.snapshot(d);const i=d.pages.indexOf(pageBy(id));d.pages=choose(d.pages,o=>o.id!==id)
     each(lib.s.groups,g=>each(g.tabs,x=>{if(x.page===id)x.page=(d.pages[i]??d.pages.at(-ONE)!).id}))
    }));return
-   case 'reorder':return change(()=>{
+   case 'reorder':await change(()=>{
     const [from,to]=id.split('|'),src=pageBy(from!),n=d.pages.indexOf(pageBy(to!))
     this.snapshot(d);const other=choose(d.pages,x=>x!==src)
     d.pages=[...other.slice(ZERO,n),src,...other.slice(n)]
-   })
-   case 'undoPage':return change(()=>{d.pages=this.undo.get(d.id)?.pop()??d.pages;t.page=pageBy(t.page).id})
+   });pages();return
+   case 'undoPage':await change(()=>{d.pages=this.undo.get(d.id)?.pop()??d.pages;t.page=pageBy(t.page).id});pages();return
    case 'pageAdd':case 'duplicate':{
     demand(d.pages.length<cfg['storage.import.maxPages'],'Page limit')
     const src=pageBy(id||p.id),o=a==='duplicate'?structuredClone(src):{...page(),w:src.w,h:src.h,paper:src.paper,rule:src.rule}
@@ -200,10 +203,13 @@ export class Editor{
     return change(()=>{
      this.snapshot(d);const n=d.pages.indexOf(src)+ONE
      d.pages=[...d.pages.slice(ZERO,n),o,...d.pages.slice(n)]
-     t.page=o.id;lib.s.mode='read'
+     t.page=o.id;if(lib.s.mode!=='long')lib.s.mode='read'
     })
    }
-   case 'options':show(d.title,item('edit','edit','Rename and tags',d.id)+item('paper','grid','Page settings')+item('link','link','Add reference')+item('references','group','Links and backlinks',d.id)+item('output','import','Export and print')+item('convert','pen','Convert handwriting')+(d.type==='PDF'?item('toc','list','Contents and search')+item('readOnly','open','Toggle reading mode')+item('ocrPage','search','Read scanned page with OCR'):'')+(d.type==='Canvas'?item('attach','pdf','Append PDF pages'):'')+(d.type==='Board'?item('slides','list','Presentation order'):'')+item('focus','open','Toggle full screen'));return
+   case 'insert':insertMenu(lib);return
+   case 'options':optionsMenu(lib);return
+   case 'configure':this.studio?.configure();return
+   case 'toolbar':case 'views':case 'elements':this.studio?.openTools(a);return
    case 'focus':document.body.classList.toggle('focusPage');return
    case 'readOnly':await textLayer(lib,p,this.studio!.view,this.ports);return
    case 'toc':{
@@ -216,24 +222,14 @@ export class Editor{
     return
    }
    case 'paper':{
-    const profiles=Object.keys(paperSizes)
-    this.form('Page settings',select('Paper profile','profile',['Custom',...profiles],'Custom')+select('Orientation','orientation',['Portrait','Landscape'],p.w>p.h?'Landscape':'Portrait')+input('Paper',p.paper,'paper','color')+select('Pattern','rule',['Plain','Grid','Lines','Dots'],p.rule)+input('Width',String(p.w),'w','number')+input('Height',String(p.h),'h','number')+select('Fit','fit',['contain','cover','repeat','stretch'],p.fit??'contain')+select('Anchor','anchor',['top left','top center','top right','center left','center','center right','bottom left','bottom center','bottom right'],p.anchor??'center')+'<label>Background image<input type="file" accept="image/*" name="image"></label>','Apply',async()=>{
+    pageSettings(p,this.form,async()=>{
     const props={paper:field('paper'),rule:field('rule'),w:Number(field('w')),h:Number(field('h'))}
     demand(Number.isSafeInteger(props.w)&&Number.isSafeInteger(props.h)&&props.w>ZERO&&props.h>ZERO&&props.w*props.h<=cfg['documents.pdf.maxPagePixels'],'Page size outside budget')
     const file=modal().querySelector<HTMLInputElement>('[name=image]')!.files?.[ZERO]
-    const bg=file?uuid():p.background
+    const bg=file?uuid():modal().querySelector<HTMLInputElement>('[name=removeBg]')?.checked?undefined:p.background
     if(file&&bg)await lib.save(new Map([[bg,file]]))
-    await change(()=>{Object.assign(p,props,{fit:field('fit'),anchor:field('anchor')});if(bg)p.background=bg;lib.s.paper=props})
+    await change(()=>{Object.assign(p,props,{fit:field('fit'),anchor:field('anchor')});if(bg)p.background=bg;else delete p.background;lib.s.paper=props})
    })
-    const control=(name:string)=>modal().querySelector<HTMLInputElement>('[name="'+name+'"]')!
-    const w=control('w'),h=control('h'),profile=control('profile'),direction=control('orientation')
-    profile.onchange=direction.onchange=()=>{
-     const dimensions=paperSizes[profile.value as keyof typeof paperSizes]??[Math.min(+w.value,+h.value),Math.max(+w.value,+h.value)]
-     const [x,y]=dimensions,scale=Math.min(ONE,Math.sqrt(cfg['documents.pdf.maxPagePixels']/(x!*y!)))
-     const wide=direction.value==='Landscape'
-     w.value=String(Math.floor((wide?y!:x!)*scale));h.value=String(Math.floor((wide?x!:y!)*scale))
-    }
-    w.oninput=h.oninput=()=>{profile.value='Custom';direction.value=+w.value>+h.value?'Landscape':'Portrait'}
     return
    }
    case 'placePdf':appendPdf(lib,this.ports,this.form,this.warn,change,async file=>{await this.objects!.photo(file)});return

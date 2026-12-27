@@ -61,7 +61,7 @@ export function reading(doc:Document,host:Window,openPdf:OpenPdf,now:Clock,saveP
   let last:Stroke|undefined,changed:(()=>void)|undefined
   function commit(s:Stroke){last=s}
   function moved(){changed?.()}
-  async function attach(view:View){
+  async function attach(view:View,managed=false){
     const {root,scope,cam}=view,v=view.snapshot.effective,signal=scope.signal
     const get=<T extends HTMLElement=HTMLElement>(el:HTMLElement,s:string)=>el.querySelector<T>(s)!
     const dock=get(root,'.dock'),header=get(root,'header')
@@ -160,7 +160,7 @@ export function reading(doc:Document,host:Window,openPdf:OpenPdf,now:Clock,saveP
     icon.setAttribute('viewBox','0 0 24 24')
     const path=doc.createElementNS(icon.namespaceURI,'path')
     path.setAttribute('d','M5 3h14v18l-7-5-7 5z');icon.append(path);trigger.append(icon)
-    header.append(trigger)
+    if(!managed)header.append(trigger)
     btn('pin').onclick=()=>{
       if(state.marks.length>=v['runtime.limits.maxQueueDepth']){status.textContent='Bookmark limit reached';return}
       state.marks[state.marks.length]=position(panel?.camera??cam,panel?.page??ONE,title.value.trim()||title.placeholder)
@@ -188,6 +188,7 @@ export function reading(doc:Document,host:Window,openPdf:OpenPdf,now:Clock,saveP
         view.insert(placed);b.remove()
       })
       let x=host.innerWidth*HALF,y=host.innerHeight*HALF
+      if(managed){b.click();return}
       const draw=()=>b.style.transform='translate3d('+x+'px,'+y+'px,0) translate(-50%,-50%)'
       b.className='element-handle';b.ariaLabel='Drag to position and confirm element'
       let drag=false
@@ -270,6 +271,12 @@ export function reading(doc:Document,host:Window,openPdf:OpenPdf,now:Clock,saveP
       }catch(e){status.textContent=String(e)}finally{file.value='';file.disabled=false}
     }
     scope.own(()=>{changed=undefined;save();if(panel)void panel.close().catch(fail)})
+    return (section:string)=>{
+      const label=section==='elements'?'Elements':section==='toolbar'?'Toolbar order':'Saved views'
+      dialog.dataset.section=section
+      dialog.ariaLabel=label;get(dialog,'h2').textContent=label
+      open()
+    }
   }
   return {attach,commit,moved,close:async()=>(await db).close()}
 }

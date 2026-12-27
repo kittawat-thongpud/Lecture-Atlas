@@ -37,7 +37,7 @@ function text(ctx:CanvasRenderingContext2D,o:Item){
   ctx.textAlign=align
  })
 }
-import {drawPolygon} from './geometry.js'
+import {drawPolygon,extent} from './geometry.js'
 export function shape(c:CanvasRenderingContext2D,o:Item){
  const {w,h}=o,mid=h*HALF
  c.beginPath();c.strokeStyle=o.color;c.lineWidth=o.size;c.lineJoin='round';c.lineCap='round'
@@ -156,8 +156,18 @@ export class Artwork{
    }
   }
  }
- paint(target?:CanvasRenderingContext2D,items=this.p.items){
+ paint(target?:CanvasRenderingContext2D,items=this.p.items,region?:import('../../L3/rtree.js').Box){
   const c=target??this.layer.getContext('2d')!,d=this.lib.current().d,objects=new Map<string,Item>()
+  // Edges, text overflow and imported paths can extend past the object box.
+  let clip=!!region&&!d.edges.length
+  if(region){
+   each(items,o=>{if(o.kind==='Text'||o.kind==='Path')clip=false})
+   c.save()
+   if(clip){
+    const x=Math.floor(region.left),y=Math.floor(region.top)
+    c.beginPath();c.rect(x,y,Math.ceil(region.right)-x,Math.ceil(region.bottom)-y);c.clip()
+   }
+  }
   if(!target)c.clearRect(ZERO,ZERO,this.p.w,this.p.h)
   each(items,o=>objects.set(o.id,o))
   if(!target){
@@ -177,6 +187,10 @@ export class Artwork{
   })
   each(items,o=>{
    const img=this.images.get(o.id),live=this.live.get(o.id)
+   if(clip&&region&&!live){
+    const b=extent(o,o.size+TWO)
+    if(b.right<region.left||b.left>region.right||b.bottom<region.top||b.top>region.bottom)return
+   }
    c.save();c.translate(o.x+o.w*HALF,o.y+o.h*HALF);c.rotate(rad(o.angle));c.translate(-o.w*HALF,-o.h*HALF)
    if(o.kind==='Card'){
     const target=this.lib.doc(o.value),h=cfg['ui.ux.touchTargetPx']
@@ -202,5 +216,6 @@ export class Artwork{
    else shape(c,o)
    c.restore()
   })
+  if(region)c.restore()
  }
 }

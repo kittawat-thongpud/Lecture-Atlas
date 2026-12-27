@@ -24,7 +24,7 @@ async function measure(browser,legacy){
   }else{
    for(const selector of ['[data-do=new]','#panel [data-do=create][data-id=Canvas]','#panel .primary'])
     await p.locator(selector).first().click()
-   await p.locator('.settings-trigger').waitFor()
+   await p.locator('.studio.editor-ready').waitFor()
   }
   const tip=p.locator('.lui-ink-cursor,.tool-tip').first()
   const select=async id=>{
