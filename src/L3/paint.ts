@@ -1,7 +1,7 @@
 import {type Values,ZERO,ONE,TWO,HALF,INK_CHUNK} from '../L1/generated/registry.js'
-import {type Clock,Bound} from '../L1/bounds.js'
+import {type Clock,Bound,visit} from '../L1/bounds.js'
 import {type Stroke,type Point,footprint,point} from './ink.js'
-import {type Cut} from './edit.js'
+import type {Cut,Shape} from './edit.js'
 export type CanvasPort=CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D
 function interpolate(p:Point,q:Point,t:number){return {x:p.x+(q.x-p.x)*t,y:p.y+(q.y-p.y)*t}}
 function piece(c:CanvasPort,p:Point,q:Point,lo:number,hi:number){
@@ -56,4 +56,46 @@ export function paint(c:CanvasPort,s:Stroke,cuts:readonly Cut[],v:Values,now:Clo
   if(index!==end)throw Error('Raster overflow')
   if(constant)c.stroke()
   c.globalAlpha=ONE
+}
+
+// One lazy scratch tile per batch. Destination-out must never touch paper,
+// other strokes (including newer ink), artwork, or the PDF underneath.
+export class MaskPainter {
+  private scratch:OffscreenCanvas|undefined
+  constructor(private readonly target:CanvasPort,private readonly v:Values,private readonly now:Clock){}
+  draw(shape:Shape){
+    const {mask,source,cuts}=shape,c=this.target
+    if(!mask){paint(c,source,cuts,this.v,this.now);return}
+    const scratch=this.scratch??=new OffscreenCanvas(c.canvas.width,c.canvas.height)
+    const ctx=scratch.getContext('2d')!
+    ctx.resetTransform();ctx.clearRect(ZERO,ZERO,scratch.width,scratch.height)
+    ctx.setTransform(c.getTransform())
+    ctx.globalCompositeOperation='source-over'
+    paint(ctx,source,mask.gaps,this.v,this.now)
+    ctx.globalCompositeOperation='destination-out'
+    ctx.strokeStyle=ctx.fillStyle='black'
+    ctx.globalAlpha=ONE
+    const g=new Bound(this.v['runtime.limits.maxIterations'],this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
+    let radius:number=ZERO
+    ctx.beginPath()
+    visit(mask.path,g,s=>{
+      if(s.a.x===s.b.x&&s.a.y===s.b.y){
+        if(radius)ctx.stroke()
+        ctx.beginPath()
+        ctx.arc(s.a.x,s.a.y,s.r,ZERO,TWO*Math.PI);ctx.fill()
+        ctx.beginPath()
+        return
+      }
+      if(s.r!==radius){
+        if(radius){ctx.stroke();ctx.beginPath()}
+        radius=s.r;ctx.lineWidth=TWO*radius
+      }
+      ctx.moveTo(s.a.x,s.a.y);ctx.lineTo(s.b.x,s.b.y)
+    })
+    ctx.stroke()
+    c.save();c.resetTransform();c.drawImage(scratch,ZERO,ZERO);c.restore()
+  }
+  close(){
+    if(this.scratch){this.scratch.width=ZERO;this.scratch.height=ZERO;this.scratch=undefined}
+  }
 }

@@ -59,9 +59,35 @@
     <button aria-label="Brush" data-tool="brush" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#d27399" d="M11 17Q24 0 28 3t-12 18z"/><path fill="#ce8155" d="M11 17C3 17 8 25 2 28q14 1 14-7z"/><path d="m15 12 6 5"/></svg></button>
     <button aria-label="Highlighter" data-tool="marker" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#ffdb4f" d="M8 16 20 3l9 9-13 12zM8 16l-1 5 4 4 5-1"/><path d="m7 21-4 5 7 1 1-2M15 9l8 8"/></svg></button>
     <button aria-label="Eraser" data-tool="erase" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#ef99b9" d="m3 18 14-15 12 11-13 14H12z"/><path d="m8 13 12 11M12 28h17"/></svg></button>
+    <button class="tip-size" aria-haspopup="dialog" aria-label="Tool settings">
+      <span class="tip-sample"></span><span class="tip-caption"><span class="tip-kind"></span> <span class="tip-value"></span></span>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+    </button>
     <div class="wells" role="group" aria-label="Colors"></div>
   </div>
   <div class="zoom rail"><button aria-label="Zoom out" data-scale="out">−</button><button aria-label="Reset zoom" data-scale="reset">100%</button><button aria-label="Zoom in" data-scale="in">+</button></div>
-  <dialog aria-labelledby="tool-name"><form method="dialog"><h2 id="tool-name"></h2><label>Width<input type="range" name="width"></label><output></output><button>Done</button></form></dialog>
+  <dialog class="tool-config" aria-labelledby="tool-name"><form method="dialog" novalidate>
+    <div class="tool-title"><h2 id="tool-name"></h2><button>Done</button></div>
+    <div class="tip-preview" aria-hidden="true">
+      <svg viewBox="0 0 320 84" preserveAspectRatio="none"><path d="M38 48 C120 99 187 -22 282 38"/></svg>
+      <span></span>
+    </div>
+    <div class="tool-row"><label for="tool-width">Width</label>
+      <input id="tool-number" type="number" inputmode="decimal" aria-label="Tool size"></div>
+    <input id="tool-width" type="range" name="width">
+    <div class="tool-opacity">
+      <div class="tool-row"><label for="tool-alpha">Opacity</label><output for="tool-alpha"></output></div>
+      <input id="tool-alpha" type="range" name="opacity">
+    </div>
+    <section class="erase-options" hidden>
+      <div class="tool-row">Eraser mode</div>
+      <div class="erase-modes" role="group" aria-label="Eraser mode">
+        <button type="button" data-erase="point">Point</button>
+        <button type="button" data-erase="stroke">Stroke</button>
+        <button type="button" data-erase="segment">Segment</button>
+      </div>
+      <p></p>
+    </section>
+  </form></dialog>
 </section>
 </template><script type="module" src="/start.mjs"></script></body></html>

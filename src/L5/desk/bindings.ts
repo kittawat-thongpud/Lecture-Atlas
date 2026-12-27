@@ -67,7 +67,9 @@ export function bindEditor(lib:Shelf,v:Studio,run:(cmd:string)=>void,notify:(msg
  },{signal})
  document.addEventListener('keydown',e=>{
   if(!enabled()||e.isComposing)return
-  const cmd=choose(keyMap,([k,def])=>(saved?.[k]??def)===chord(e))[ZERO]
-  if(cmd){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)fire(cmd[ZERO])}
+  const pressed=chord(e)
+  const cmd=choose(keyMap,([k,def])=>(saved?.[k]??def)===pressed)[ZERO]
+  const alias=pressed==='Ctrl+Y'&&(!saved||saved.Redo===undefined||saved.Redo===keys().Redo)
+  if(cmd||alias){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)fire(cmd?.[ZERO]??'Redo')}
  },{capture:true,signal})
 }

@@ -121,7 +121,7 @@ export class CanvasStore {
       }
       const {op}=packet.single
       const meta=JSON.parse(op.meta)
-      if(op.kind==='stroke'||op.kind==='erase'||op.kind==='adjust')this.order.note('ink')
+      if(op.kind==='stroke'||op.kind==='adjust')this.order.note('ink')
       if(op.kind==='undo'||op.kind==='redo')this.order.step(op.kind,()=>{})
       switch(op.kind){
         case 'stroke':{
@@ -144,7 +144,11 @@ export class CanvasStore {
           break
         }
         case 'adjust':await ink.send({kind:'adjust',edit:meta});break
-        case 'erase':await ink.send({kind:'erase',path:meta.path,mode:meta.mode});break
+        case 'erase':{
+          const result=await ink.send({kind:'erase',path:meta.path,mode:meta.mode})
+          if(result.affected)this.order.note('ink')
+          break
+        }
         case 'undo':case 'redo':await ink.send({kind:op.kind});break
         default:throw Error('Incorrect document kind')
       }

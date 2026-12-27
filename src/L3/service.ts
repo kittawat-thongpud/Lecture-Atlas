@@ -1,8 +1,9 @@
 import {yieldWorker} from '../L1/scheduler.js'
-import {preview,type Preview} from './png.js'
+import {preview as decodePng,type Preview} from './png.js'
 import {type Values,ZERO,ONE,defaults,STRIDE} from '../L1/generated/registry.js'
 import {type Clock,validationSlice,visit,Bound} from '../L1/bounds.js'
 import type {Shape,Transform} from './edit.js'
+import {maskBytes} from './point-mask.js'
 import type {Stroke} from './ink.js'
 import type {Sweep} from './geometry.js'
 import type {Box} from './rtree.js'
@@ -16,7 +17,8 @@ export type Job=
  // Ownership transfer of packed initial strokes. Do not retain these after send.
  | {kind:'seed';batch:Stroke[];replay?:boolean}
  | {kind:'append';stroke:Stroke}
- | {kind:'erase';path:Sweep[];mode:Values['tools.eraser.mode']}
+ | {kind:'erase'|'previewErase';path:Sweep[];mode:Values['tools.eraser.mode']}
+ | {kind:'cancelErase'}
  | {kind:'undo'|'redo'|'stats'}
  | {kind:'tile';tile:Tile;epoch:number;plane:Plane}
  | {kind:'png';src:Preview}
@@ -32,6 +34,8 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
   let cfg:Values=defaults
   let ink:InkWorker|undefined,media:DecoderWorker|undefined
   let bitmap:ImageBitmap|undefined,last:ReturnType<InkWorker['remove']>
+  let preview:ReturnType<InkWorker['scene']['prepareErase']>|undefined
+  let swept:number=ZERO
   async function run(job:Job):Promise<Result>{
     switch(job.kind){
       case 'start':
@@ -41,7 +45,7 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
         media=new DecoderWorker(job.values,decoder,now)
         return {}
       case 'png':{
-        const image=await preview(job.src,cfg,now)
+        const image=await decodePng(job.src,cfg,now)
         return {bitmap:await createImageBitmap(image)}
       }
       case 'open':return {count:await media!.open(job.id,job.options)}
@@ -53,7 +57,7 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
       case 'close':media!.close(job.id);return {}
       case 'tile':{
         bitmap=undefined
-        ink!.render(job.tile,job.epoch,job.plane)
+        ink!.render(job.tile,job.epoch,job.plane,preview?.lookup)
         return bitmap?{bitmap}:{lost:true}
       }
       case 'adjust':return {dirty:ink!.scene.adjust(job.edit).dirty}
@@ -64,7 +68,7 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
           const id=run.stroke.id
           if(results.has(id))return
           const shape=ink!.scene.get(id)!
-          bytes+=shape.source.count*STRIDE
+          bytes+=shape.source.count*STRIDE+maskBytes(shape.mask)
           if(results.size>=cfg['runtime.limits.maxQueryCandidates']||bytes>cfg['runtime.limits.maxIpcBytes'])throw Error('Select a smaller region')
           results.set(id,shape)
         })
@@ -77,9 +81,14 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
         return ink!.counters
       }
       case 'append':return {dirty:ink!.commit(job.stroke)}
-      case 'erase':{
-        const edit=ink!.scene.prepareErase(job.mode),limit=cfg['runtime.limits.maxIterations']
-        if(job.path.length>limit)throw Error('Sweep limit')
+      case 'cancelErase':{
+        const dirty=preview?.restore()
+        preview=undefined;swept=ZERO
+        return dirty?{dirty}:{}
+      }
+      case 'previewErase':case 'erase':{
+        const edit=preview??ink!.scene.prepareErase(job.mode),limit=cfg['runtime.limits.maxIterations']
+        if(edit.mode!==job.mode||swept+job.path.length>limit)throw Error('Sweep limit')
         // The cursor owns a path of independently bounded broad-phase searches.
         // A yield releases the task queue between worker slices.
         const passes=Math.min(job.path.length,cfg['runtime.limits.maxCursorsPerJob'])
@@ -93,7 +102,13 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
           await yieldWorker()
         }
         if(index!==job.path.length)throw Error('Eraser cursor exhausted')
+        if(job.kind==='previewErase'){
+          preview=edit;swept+=index
+          const dirty=edit.takeDirty()
+          return dirty?{dirty}:{}
+        }
         last=edit.publish()
+        preview=undefined;swept=ZERO
         return last?{dirty:last.dirty,affected:last.changes.length}:{affected:ZERO}
       }
       case 'undo':case 'redo':{

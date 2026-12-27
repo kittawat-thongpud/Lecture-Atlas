@@ -10,11 +10,13 @@ import type {LivePlane} from './live-plane.js'
 import {Gesture,type Contact} from '../L2/gesture.js'
 import type {Snapshot} from '../L1/config.js'
 import type {Tools,ToolRoute} from './controls.js'
+import type {LiveEraser} from './live-eraser.js'
+import {ToolTip} from './tool-tip.js'
 export interface InputSink {
   draft?:(stroke:Stroke)=>void
   revoke?:()=>void
   add(s:Stroke,settled?:LivePlane):void
-  erase(p:Sweep[]):void
+  eraser:Pick<LiveEraser,'preview'|'cancel'|'finish'>
   undo():void
   move():void
   hot(time:number):void
@@ -22,9 +24,11 @@ export interface InputSink {
 export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:Tools,now:Clock,
   paper:LivePlane,ink:LivePlane,sink:InputSink,base:number,snapshot:Snapshot){
   const target=root.querySelector<HTMLElement>('.lui-ink')!,signal=scope.signal
+  const tip=new ToolTip(target,tools,cam,signal)
   const pool=new InkPool(v['runtime.limits.maxCacheBytes'])
   let active:number|undefined,serial=base,style:Style|undefined,stroke:LiveInk|undefined
   let sweeps:Sweep[]=[],previous:Point|undefined
+  let mode=tools.eraseMode,diameter=tools.documentSize
   let touches=new Map<number,Point>(),last:number=ZERO,dx:number=ZERO,dy:number=ZERO
   const surface=()=>style?.tool==='marker'?paper:ink
   let lastMoved:number=ZERO,anchor:Point|undefined
@@ -37,6 +41,8 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
   let dirty=false,reusable:number=ZERO
   const clear=()=>{reusable=ZERO;surface().clear()}
   const present=()=>{
+    tip.present()
+    if(sweeps.length)sink.eraser.preview(sweeps,mode)
     if(!dirty||!stroke||!style)return
     const start=now()
     dirty=false
@@ -72,6 +78,8 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
     return list
   }
   const cancel=()=>{
+    tip.hide()
+    if(sweeps.length)sink.eraser.cancel()
     route?.cancel();route=undefined
     clear();dirty=false;stroke?.cancel()
     if(stroke)sink.revoke?.()
@@ -81,7 +89,8 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
     const p=sample(e)
     if(!stroke){
       if(sweeps.length>=v['runtime.limits.maxIterations'])throw Error('Eraser path full')
-      sweeps[sweeps.length]={a:previous??p,b:p,r:tools.diameter*HALF}
+      if(previous&&previous.x===p.x&&previous.y===p.y)return
+      sweeps[sweeps.length]={a:previous??p,b:p,r:diameter*HALF}
       previous=p;return
     }
     if(e.type==='pointerdown'||!anchor||Math.hypot(e.clientX-anchor.x,e.clientY-anchor.y)>v['input.gestures.dragSlopPx']){
@@ -152,7 +161,10 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
       penSeen=root.ownerDocument.documentElement.dataset.stylus==='seen'
       arbiter.down(p,!tools.route&&tools.selected==='erase'?'eraser':'pen',snapshot,modal?'modal':composing?'editor':'canvas',penSeen)
     }
-    if(!arbiter.owns(id))return
+    if(!arbiter.owns(id)){
+      if(active===undefined&&device!=='touch'&&e.type==='pointermove'&&!e.buttons&&!tools.route)tip.track(e)
+      return
+    }
     if(down&&e.isTrusted)target.setPointerCapture(id)
     const terminal=e.type==='pointerup'
     if(e.type==='pointercancel'||p.palm){arbiter.cancel(id);touches.clear();return}
@@ -168,6 +180,7 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
       if(device!=='touch')touches.clear()
       cam.fling(ZERO,ZERO);active=id
       route=tools.route
+      if(!route&&tools.selected==='erase'){mode=tools.eraseMode;diameter=tools.documentSize}
       if(!route&&tools.selected!=='erase'){
         style=tools.style(serial)
         stroke=new LiveInk(pool,v,{min:ZERO,max:ONE},now)
@@ -182,9 +195,10 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
         else route.move(e)
         return
       }
+      if(!terminal)tip.track(e)
       draw(e)
       if(e.type==='pointerup'){
-        if(sweeps.length)sink.erase(sweeps)
+        if(sweeps.length){sink.eraser.finish(sweeps,mode);sweeps=[]}
         cancel()
       }
     }catch(err){arbiter.cancel();cancel();throw err}
@@ -194,6 +208,10 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
   target.addEventListener('pointermove',handle,{signal})
   target.addEventListener('pointercancel',handle,{signal})
   target.addEventListener('pointerup',handle,{signal})
+  target.addEventListener('lostpointercapture',e=>{
+    if(active===e.pointerId){arbiter.cancel(e.pointerId);touches.clear()}
+  },{signal})
+  root.ownerDocument.defaultView?.addEventListener('blur',()=>{arbiter.cancel();touches.clear()},{signal})
   root.querySelector<HTMLElement>('.lui-surface')!.addEventListener('wheel',e=>{
     e.preventDefault();cam.wheel(e.deltaX,e.deltaY,e.ctrlKey,{x:e.clientX,y:e.clientY});sink.move()
   },{signal,passive:false})

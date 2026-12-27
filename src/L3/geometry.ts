@@ -2,7 +2,8 @@ import {type Point,point,footprint} from './ink.js'
 import {type Chunk} from './rtree.js'
 import {type Values,ZERO,ONE,HALF} from '../L1/generated/registry.js'
 import {type Bound} from '../L1/bounds.js'
-function distance(p:Point,a:Point,b:Point){
+export interface Transform {ids:string[];dx:number;dy:number;cx:number;cy:number;scale:number;angle:number;remove?:boolean;color?:string;width?:number;opacity?:number}
+export function distanceSquared(p:Point,a:Point,b:Point){
   const x=b.x-a.x,y=b.y-a.y,n=x*x+y*y
   const t=n?Math.max(ZERO,Math.min(ONE,((p.x-a.x)*x+(p.y-a.y)*y)/n)):ZERO
   const dx=a.x+t*x-p.x,dy=a.y+t*y-p.y
@@ -17,7 +18,7 @@ export function crossing(a:Point,b:Point,c:Point,d:Point){
   return ta>=ZERO&&ta<=ONE&&tb>=ZERO&&tb<=ONE?ta:null
 }
 export function touches(a:Point,b:Point,c:Point,d:Point,r:number){
-  return crossing(a,b,c,d)!==null||Math.min(distance(c,a,b),distance(d,a,b),distance(a,c,d),distance(b,c,d))<=r*r
+  return crossing(a,b,c,d)!==null||Math.min(distanceSquared(c,a,b),distanceSquared(d,a,b),distanceSquared(a,c,d),distanceSquared(b,c,d))<=r*r
 }
 export interface Sweep {a:Point;b:Point;r:number}
 export function narrow(run:Chunk,s:Sweep,v:Values,g:Bound,accept:(index:number)=>boolean){

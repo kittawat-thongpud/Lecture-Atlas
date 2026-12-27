@@ -24,9 +24,13 @@ export function channels(n:number):Channels {
   }
   return {x:component(),y:component(),dt:component(),pressure:component(),tiltX:component(),tiltY:component()}
 }
+export function widthKey(tool:Tool|'erase'){
+  return tool==='erase'?'tools.eraser.diameter':tool==='marker'?'tools.ink.markerWidth':
+    tool==='pencil'?'tools.ink.pencilWidth':tool==='brush'?'tools.ink.brushWidth':
+    tool==='fountain'?'tools.ink.fountainWidth':'tools.ink.width'
+}
 export function inkStyle(v:Values,tool:Tool,color:string,seed:number):Style {
-  const width=tool==='brush'?v['tools.ink.brushWidth']:tool==='pencil'?v['tools.ink.pencilWidth']:
-    tool==='marker'?v['tools.ink.markerWidth']:v['tools.ink.width']
+  const width=v[widthKey(tool)]
   const opacity=tool==='marker'?v['render.inkVisuals.highlightOpacity']:v['tools.ink.opacity']
   return {width,opacity:opacity/PCT,color,seed,tool}
 }

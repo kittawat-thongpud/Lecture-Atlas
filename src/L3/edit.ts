@@ -3,8 +3,10 @@ import {type Values,ZERO,ONE,TWO,HALF,EDGE_CELL,SEGMENT_RUN,STRIDE} from '../L1/
 import {type Stroke,type Point,point,footprint} from './ink.js'
 import {type Box,type Chunk,RTree,box,union,margin} from './rtree.js'
 import {type Sweep,narrow,crossing} from './geometry.js'
-export type Cut=readonly [number,number]
-export interface Shape {readonly source:Stroke;readonly cuts:readonly Cut[];readonly bounds:Box}
+import {type Mask,type Cut,transformMask,maskBytes,alreadyErased,appendSweep,covers} from './point-mask.js'
+import type {Transform} from './geometry.js'
+export type {Cut} from './point-mask.js'
+export interface Shape {readonly source:Stroke;readonly cuts:readonly Cut[];readonly bounds:Box;readonly mask?:Mask}
 export type Change={id:string;before:Shape|undefined;after:Shape|undefined}
 export interface Delta {changes:Change[];dirty:Box;bytes:number}
 type Mode=Values['tools.eraser.mode']
@@ -55,7 +57,7 @@ export function capsule(a:Point,b:Point,s:Sweep,r:number):Cut|undefined {
 }
 interface Edge {stroke:Stroke;edge:number;p:Point;q:Point}
 type Cells=Map<string,Edge[]>
-export interface Transform {ids:string[];dx:number;dy:number;cx:number;cy:number;scale:number;angle:number;remove?:boolean;color?:string;width?:number;opacity?:number}
+export type {Transform} from './geometry.js'
 export class Scene {
   readonly objects:LayerStack
   readonly tree:RTree
@@ -120,7 +122,7 @@ export class Scene {
       const before=this.get(id)
       if(!before)throw Error('Stroke unavailable')
       let after:Shape|undefined
-      bytes+=STRIDE*before.source.count
+      bytes+=STRIDE*before.source.count+maskBytes(before.mask)
       if(bytes>this.v['runtime.limits.maxHistoryBytes'])throw Error('Selection too large')
       dirty=dirty?union(dirty,before.bounds):before.bounds
       if(!t.remove){
@@ -145,7 +147,8 @@ export class Scene {
           if(j!==c.x.length)throw Error('Selection budget')
         })
         const bounds=this.tree.add(source)
-        after={source,cuts:before.cuts,bounds};dirty=union(dirty,bounds)
+        after={source,cuts:before.cuts,bounds,...(before.mask?{mask:transformMask(before.mask,t,this.slice())}:{})}
+        dirty=union(dirty,bounds)
       }
       changes[changes.length]={id,before,after}
     })
@@ -270,14 +273,21 @@ export class Scene {
   }
   prepareErase(mode:Mode){
     const patches=new Map<string,Change>(),cells:Cells=new Map()
-    let dirty:Box|undefined,bytes:number=ZERO
+    let dirty:Box|undefined,pending:Box|undefined
+    const changed=(bounds:Box)=>{
+      pending=pending?union(pending,bounds):bounds
+      dirty=dirty?union(dirty,bounds):bounds
+    }
+    const padded=(b:Box)=>margin(b,this.v['render.pipeline.dirtyRectMarginPx'])
     const sweepStep=(s:Sweep)=>{
       this.search(box(s.a,s.b,s.r),run=>{
         const {stroke}=run,{id}=stroke
         if(this.v['tools.eraser.highlighterOnly']&&stroke.style.tool!=='marker')return
         const before=this.get(id)!,patch=patches.get(id)
         if(patch&&!patch.after)return
-        let cuts=patch?.after?.cuts??before.cuts
+        if(mode==='point'&&!patch&&before.mask&&alreadyErased(before.mask,s,this.slice()))return
+        let cuts=patch?.after?.cuts??before.cuts,mask=patch?.after?.mask??before.mask
+        let recorded=false
         const guard=this.slice()
         narrow(run,s,this.v,guard,i=>{
           const end=stroke.count-ONE,j=Math.min(i+ONE,end)
@@ -285,28 +295,42 @@ export class Scene {
           const range=capsule(point(stroke,i),point(stroke,j),s,r)
           if(!range)return false
           let a=i+range[ZERO],b=i+range[ONE]
-          if(removed(cuts,(a+b)*HALF,guard))return false
+          if(mode==='point'){
+            if(removed(mask?.gaps??before.cuts,a,guard,b))return false
+            if(!mask||mask===before.mask)mask={path:mask?.path.slice()??[],gaps:mask?.gaps??before.cuts}
+            if(!recorded){appendSweep(mask,s,this.v['runtime.limits.maxIterations']);recorded=true}
+            // A skim of the outside edge must not cut the centre line.
+            if(s.r>=r-s.r&&capsule(point(stroke,i),point(stroke,j),s,s.r)&&!removed(cuts,a,guard,b))
+              cuts=cut(a,b,cuts,guard)
+          }else if(removed(cuts,(a+b)*HALF,guard))return false
           if(mode==='segment'&&end)[a,b]=this.segment(stroke,(a+b)*HALF,cells)
-          const full=mode==='stroke'||!end||a===ZERO&&b===end
-          if(!full)cuts=cut(a,b,cuts,guard)
-          const after=full?undefined:{...before,cuts}
+          const full=mode==='stroke'||mode==='segment'&&(!end||a===ZERO&&b===end)||
+            mode==='point'&&!end&&covers(s,point(stroke,ZERO),r-s.r)
+          if(!full&&mode==='segment'){
+            cuts=cut(a,b,cuts,guard)
+            if(mask)mask={path:mask.path,gaps:cut(a,b,mask.gaps,guard)}
+          }
+          const after=full?undefined:{...before,cuts,...(mask?{mask}:{})}
           patches.set(id,{id,before,after})
+          changed(mode==='point'?box(s.a,s.b,r+stroke.style.width*(ONE+this.v['render.inkVisuals.tiltGain'])):before.bounds)
           return full
         })
       })
     }
     const publish=()=>{
-    const changes=Array.from(patches.values())
-    const g=new Bound(changes.length,this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
-    visit(changes,g,c=>{
-      const b=c.before!.bounds
-      dirty=dirty?union(dirty,b):b
-      bytes+=STRIDE*(TWO+c.before!.cuts.length+(c.after?.cuts.length??ZERO))
-    })
-    if(!dirty)return
-    return this.commit({dirty:margin(dirty,this.v['render.pipeline.dirtyRectMarginPx']),changes,bytes})
+      if(!dirty)return
+      const changes=Array.from(patches.values())
+      let bytes:number=ZERO
+      const g=new Bound(changes.length,this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
+      visit(changes,g,c=>{bytes+=STRIDE*(TWO+c.before!.cuts.length+(c.after?.cuts.length??ZERO))+maskBytes(c.before?.mask)+maskBytes(c.after?.mask)})
+      return this.commit({dirty:padded(dirty),changes,bytes})
     }
-    return {sweepStep,publish}
+    return {sweepStep,publish,mode,
+      // Only the rasterizer sees provisional changes. Selection, crossing
+      // queries and the undo stack keep reading the original scene.
+      lookup:(id:string)=>patches.has(id)?patches.get(id)!.after:this.get(id),
+      takeDirty:()=>{const b=pending;pending=undefined;return b&&padded(b)},
+      restore:()=>dirty&&padded(dirty)}
   }
   erase(sweeps:readonly Sweep[],mode:Mode){
     const edit=this.prepareErase(mode)
@@ -314,12 +338,12 @@ export class Scene {
     return edit.publish()
   }
 }
-export function removed(cuts:readonly Cut[],at:number,guard:Bound){
+export function removed(cuts:readonly Cut[],at:number,guard:Bound,end=at){
   let i:number=ZERO
   for(;i<cuts.length&&guard.take();i++){
     const [a,b]=cuts[i]!
     if(at<a)return false
-    if(at<=b)return true
+    if(end<=b)return true
   }
   if(i!==cuts.length)throw Error('Cut overflow')
   return false

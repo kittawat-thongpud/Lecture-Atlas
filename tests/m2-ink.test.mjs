@@ -87,6 +87,7 @@ test('exact capsule, intersection and near miss',()=>{
 for(const mode of ['segment','stroke','point'])test(mode+' eraser restores immutable inverse delta and redo',()=>{
  const scene=new Scene(v,now)
  const line=stroke([[0,0],[100,0]])
+ line.style.width=2 // Keep the two-unit geometry fixture independent of the toolbar preset.
  scene.add(line,false)
  scene.add(stroke([[20,-20],[20,20]],2),false)
  scene.add(stroke([[80,-20],[80,20]],3),false)
@@ -101,6 +102,60 @@ for(const mode of ['segment','stroke','point'])test(mode+' eraser restores immut
  assert.equal(scene.get('s1'),after)
  scene.undo();scene.add(stroke([[1,1],[2,2]],4))
  assert.equal(scene.redo(),undefined)
+})
+test('point preview is reversible and a whole drag makes one history step',()=>{
+ const scene=new Scene(v,now),line=stroke([[0,0],[100,0]])
+ scene.add(line,false)
+ const before=scene.get('s1'),a={x:33,y:0},b={x:58,y:0},r=12
+ const edit=scene.prepareErase('point')
+ edit.sweepStep({a,b:a,r})
+ assert.ok(edit.takeDirty())
+ assert.equal(edit.takeDirty(),undefined)
+ assert.equal(scene.get('s1'),before)
+ assert.equal(scene.undo(),undefined)
+ assert.deepEqual(edit.lookup('s1').mask.path,[{a,b:a,r}])
+ edit.sweepStep({a,b,r})
+ assert.ok(edit.takeDirty())
+ assert.deepEqual(edit.lookup('s1').mask.path,[{a,b,r}])
+ const delta=edit.publish(),after=scene.get('s1')
+ assert.equal(scene.erase([{a,b:a,r},{a,b,r}],'point'),undefined)
+ assert.equal(scene.undo(),delta)
+ assert.equal(scene.get('s1'),before)
+ assert.equal(scene.undo(),undefined)
+ assert.equal(scene.redo(),delta)
+ assert.equal(scene.get('s1'),after)
+})
+test('point clips the edge of thick ink, transforms with it and preserves the original',()=>{
+ const scene=new Scene(v,now),line=stroke([[0,0],[100,0]])
+ line.style.width=40
+ scene.add(line,false)
+ const a={x:50,y:-18},s={a,b:a,r:6}
+ scene.erase([s],'point')
+ const before=scene.get('s1')
+ assert.deepEqual(before.cuts,[])
+ assert.deepEqual(before.mask.path,[s])
+ scene.adjust({ids:['s1'],cx:0,cy:0,scale:2,dx:1,dy:2,angle:Math.PI/2})
+ const moved=scene.get('s1').mask.path[0]
+ assert.equal(moved.r,12)
+ assert.ok(Math.abs(moved.a.x-37)<1e-6&&Math.abs(moved.a.y-102)<1e-6)
+ scene.undo()
+ assert.deepEqual(before.mask.path,[s])
+ assert.equal(scene.erase([s],'point'),undefined)
+ assert.ok(scene.redo())
+})
+test('point removes a covered dot, cancelling a preview leaves the original intact',()=>{
+ const scene=new Scene(v,now)
+ scene.add(stroke([[20,30]]),false)
+ const before=scene.get('s1'),a={x:20,y:30},s={a,b:a,r:12}
+ const edit=scene.prepareErase('point')
+ edit.sweepStep(s)
+ assert.equal(edit.lookup('s1'),undefined)
+ assert.ok(edit.restore())
+ assert.equal(scene.get('s1'),before)
+ scene.erase([s],'point')
+ assert.equal(scene.get('s1'),undefined)
+ scene.undo()
+ assert.equal(scene.get('s1'),before)
 })
 test('z planes route markers below ordinary ink and context loss requests restore',()=>{
  const seen=[]

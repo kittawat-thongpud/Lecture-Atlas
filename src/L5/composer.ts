@@ -202,6 +202,7 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
     if(revision!==model.data.revision){
       writing=true;pending()
       try{
+        await view.settle()
         await view.writer?.flush('switch')
         if(!view.writer?.saved)throw Error('Waiting for unsaved ink')
         const {x,y,zoom}=view.cam
@@ -226,6 +227,7 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
   attach()
   return {get view(){return view},async drain(){
     if(writing||model.current||view.active())throw Error('Finish editing before switching')
+    await view.settle()
     if(view.writer?.blocked)await view.writer.retry()
     await view.writer?.flush('switch')
     if(!view.writer?.saved)throw Error('Ink is not saved')

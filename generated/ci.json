@@ -1,9 +1,9 @@
 {
   "product": "Lecture Atlas",
   "codename": "Prometheus",
-  "version": "1.2.0-dev.6",
-  "buildSerial": 70,
-  "manifestSha256": "5866bab48abedd62a3296b84d4d8da1dd1a8ddd1f8e481a599bb5ab665e2ecd7",
-  "tag": "v1.2.0-dev.6",
+  "version": "1.2.0-dev.7",
+  "buildSerial": 71,
+  "manifestSha256": "7902198a047e947eb1c16e86e1e83327bf12cd62b5dd0d20908ba6e0f65156b6",
+  "tag": "v1.2.0-dev.7",
   "prerelease": true
 }

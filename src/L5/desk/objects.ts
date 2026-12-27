@@ -4,7 +4,7 @@ import {Bound} from '../../L1/bounds.js'
 import {wakeDeadline} from '../../L1/scheduler.js'
 import {demand} from '../../L1/storage/db.js'
 import {Shelf,choose,transform,each,clock,add,uuid,type Item} from '../../L4/library/catalog.js'
-import {paint} from '../../L3/paint.js'
+import {MaskPainter} from '../../L3/paint.js'
 import {union,type Box} from '../../L3/rtree.js'
 import type {ToolRoute} from '../controls.js'
 import type {Transform} from '../../L3/edit.js'
@@ -135,7 +135,7 @@ export class Objects{
    b.addEventListener('click',()=>{
     if(b.ariaPressed!=='true')return
     this.form('Ink color',input('Color',b.style.getPropertyValue('--tone'),'tone','color'),'Apply',async()=>{
-     v.tools.color=field('tone');b.style.setProperty('--tone',v.tools.color);prefs.wells![i]=v.tools.color;await this.lib.save()
+     v.tools.setColor(field('tone'));b.style.setProperty('--tone',v.tools.color);prefs.wells![i]=v.tools.color;await this.lib.save()
     })
    },{signal,capture:true})
   })
@@ -250,7 +250,8 @@ export class Objects{
   result.width=Math.ceil(b.right-b.left);result.height=Math.ceil(b.bottom-b.top)
   const ctx=result.getContext('2d')!
   ctx.translate(-b.left,-b.top)
-  each(this.sel.ink,s=>paint(ctx,s.source,s.cuts,this.v.snapshot.effective,clock))
+  const painter=new MaskPainter(ctx,this.v.snapshot.effective,clock)
+  try{each(this.sel.ink,s=>painter.draw(s))}finally{painter.close()}
   this.art.paint(ctx,choose(this.p.items,o=>this.sel.items.includes(o)))
   return asBlob(result)
  }

@@ -14,10 +14,11 @@ import {Covers} from './covers.js'
 import {Surfaces,type Surface,type Sheet} from './surfaces.js'
 import {Tools} from './controls.js'
 import {LivePlane} from './live-plane.js'
+import {LiveEraser} from './live-eraser.js'
 import {connect} from './input.js'
 import type {Result} from '../L3/service.js'
 import type {Plane} from '../L3/renderer.js'
-import type {Box} from '../L3/rtree.js'
+import {union,type Box} from '../L3/rtree.js'
 
 interface Sources {ink:Client;surfaces:Surfaces;under:Surface;v:Values}
 interface Options {
@@ -65,11 +66,12 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     const ink=worker(),media=worker()
     await ink.send({kind:'start',values:v})
     await media.send({kind:'start',values:v})
-    const cam=new Camera(v),tools=new Tools(v,doc,host,root,scope,now,android)
+    const cam=new Camera(v)
     const ledger=new Ledger(v,now,options.record)
     const width=size.width,height=size.height
     let screen={x:host.innerWidth,y:host.innerHeight}
     const fit=()=>Math.min(screen.x/width,screen.y/height)
+    const tools=new Tools(v,doc,host,root,scope,now,android,fit)
     const center=()=>({x:screen.x*HALF,y:screen.y*HALF})
     const hz=options.refresh??DEFAULT_HZ
     const surfaces=new Surfaces(v,now,paper,size,ledger,scope,ink,media,
@@ -80,6 +82,10 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     const base=options.initialize?await options.initialize({ink,surfaces,under,v}):recovered?.serial??ZERO
     const retained=surfaces.layer('committed'),live=surfaces.layer('live')
     const covers=new Covers(paper,size,writer,v,now)
+    const undo=root.querySelector<HTMLButtonElement>('[data-action=undo]')!
+    const redo=root.querySelector<HTMLButtonElement>('[data-action=redo]')!
+    undo.title='Undo (Ctrl+Z)';redo.title='Redo (Ctrl+Shift+Z)'
+    covers.observe((back,forward)=>{undo.disabled=!back;redo.disabled=!forward})
     const label=root.querySelector<HTMLElement>('[data-scale=reset]')!
     paper.style.width=width+'px';paper.style.height=height+'px'
     let changed=true,visible:Box={left:ZERO,top:ZERO,right:width,bottom:height}
@@ -118,13 +124,16 @@ export async function mount(doc:Document,host:Window,options:Options={}){
         await surfaces.tiles(retained,plane(false),region)
       }catch(e){fail(e)}finally{tiling=false}
     }
+    const invalidate=(box:Box)=>{
+      invalid=redraw?(invalid?union(invalid,box):undefined):box
+      redraw=true
+    }
     const edited=(kind:string,r:Result)=>{
       if(signal.aborted)return
       options.event?.(kind,r)
       if(!r.dirty)return
       edits++;if(kind==='undo')undos++
-      invalid=redraw?undefined:r.dirty
-      redraw=true
+      invalidate(r.dirty)
     }
     const volatile=writer?undefined:new Sequencer<{opId:string;bytes:number;kind:string}>('scratch',scope,ONE,ZERO,v,now,()=>{})
     const command=(...args:Parameters<CanvasStore['record']>)=>{
@@ -134,17 +143,30 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       volatile!.acknowledge(opId,rev)
       return opId
     }
+    const eraser=new LiveEraser(ink,signal,v,{
+      invalidate:box=>{
+        invalidate(box)
+        if(!ink.depth)void rebuild()
+      },fail,commit:(path,mode,result)=>{
+        command('erase',undefined,path,undefined,mode);covers.ink()
+        revision++;edited('erase',result)
+      }
+    })
     const adjust=async(edit:import('../L3/edit.js').Transform)=>{
       if(!edit.ids.length)return
+      if(eraser.busy)await eraser.drain()
       const result=await ink.send({kind:'adjust',edit})
       try{command('adjust',undefined,undefined,JSON.stringify(edit))}
       catch(e){await ink.send({kind:'undo'});throw e}
       covers.ink();revision++;edited('adjust',result)
     }
-    const history=(kind:'undo'|'redo')=>covers.step(kind,()=>{
-      command(kind)
-      void ink.send({kind}).then(r=>edited(kind,r)).catch(fail)
-    })
+    const history=(kind:'undo'|'redo')=>{
+      if(active())return
+      eraser.after(()=>covers.step(kind,()=>{
+        command(kind)
+        void ink.send({kind}).then(r=>edited(kind,r)).catch(fail)
+      }))
+    }
     const planeFor=(layer:Surface)=>{
       const scratch=surfaces.scratch(layer)
       return new LivePlane(layer,scratch,size,scratch&&layer===live?surfaces.scratch(layer,'run'):undefined)
@@ -152,27 +174,30 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     const drafts=writer&&v['storage.persistence.activeStrokeJournalMode']==='long-stroke-draft'?writer:undefined
     const {active,present,insert}=connect(root,v,cam,scope,tools,now,planeFor(liveMarker),planeFor(live),{
       move,undo:()=>{void history('undo')},hot:ms=>{hot+=ms},
+      eraser:{
+        preview:(path,mode)=>{if(!tiling&&!redraw)eraser.preview(path,mode)},
+        finish:(path,mode)=>eraser.finish(path,mode),
+        cancel:()=>eraser.cancel()
+      },
       ...(drafts?{draft:(s:Stroke)=>drafts.draft(s),revoke:()=>drafts.cancel()}:{}),
       add:(s,settled)=>{
-        command('stroke',s);covers.ink()
+        eraser.after(()=>{
+          command('stroke',s);covers.ink()
+          ink.send({kind:'append',stroke:s}).catch(fail)
+        })
         const layer=s.style.tool==='marker'?under:retained
         paint(layer.c,s,[],v,now,settled?.copyPrefix(layer)??ZERO)
         commits++;revision++
         if(tiling){redraw=true;invalid=undefined}
         options.commit?.(s)
-        ink.send({kind:'append',stroke:s}).catch(fail)
-      },
-      erase:path=>{
-        command('erase',undefined,path,undefined,tools.eraseMode);covers.ink()
-        revision++
-        ink.send({kind:'erase',path,mode:tools.eraseMode}).then(r=>edited('erase',r)).catch(fail)
       }
     },base,snapshot)
     const dialog=root.querySelector('dialog')!
     doc.addEventListener('keydown',e=>{
-      if(!e.isComposing&&!(e.target instanceof HTMLElement&&e.target.closest('textarea,input,[contenteditable]'))&&!dialog.open&&!doc.querySelector('dialog:modal')&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
+      const key=e.key.toLowerCase()
+      if(!e.defaultPrevented&&!e.isComposing&&!(e.target instanceof HTMLElement&&e.target.closest('textarea,input,[contenteditable]'))&&!dialog.open&&!doc.querySelector('dialog:modal')&&(e.ctrlKey||e.metaKey)&&!e.altKey&&(key==='z'||key==='y')){
         e.preventDefault()
-        void history(e.shiftKey?'redo':'undo')
+        void history(key==='y'||e.shiftKey?'redo':'undo')
       }
     },{signal})
     visit(Array.from(root.querySelectorAll<HTMLElement>('[data-action]')),validationSlice(now),b=>{
@@ -182,9 +207,9 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     let previous=now()
     const render=(tick:number)=>{
       const time=now(),dt=time-previous;previous=time
+      if(cam.step(time)||changed)drawView()
       present()
       const down=active(),elapsed=hot;hot=ZERO
-      if(cam.step(time)||changed)drawView()
       if(redraw&&!ink.depth)void rebuild()
       const state=timeline.tick({now:time,durationMs:dt,down,active:!doc.hidden,frameSource:'callbackProxy',
         outstanding:down,mainCpuMs:null,proxyMs:elapsed,gpuMs:null,callbackIntervalMs:dt,presentIntervalMs:null,
@@ -195,8 +220,8 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       options.sample?.(time,tick,state,elapsed)
     }
     services.frames.listen(scope,render)
-    return {adjust,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,
+    return {adjust,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
       metrics:()=>({commits,edits,undos,revision,leases:surfaces.leases,frames:surfaces.frames,peak:ledger.peak,
-        queue:ink.depth+Number(tiling)+Number(redraw),resources:scope.count,closed:signal.aborted})}
+        queue:ink.depth+Number(tiling)+Number(redraw)+Number(eraser.busy),resources:scope.count,closed:signal.aborted})}
   }catch(e){close();throw e}
 }

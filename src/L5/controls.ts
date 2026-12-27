@@ -1,8 +1,8 @@
-import {ZERO,ONE,PCT,defs,TOUCH_ANDROID,type Values} from '../L1/generated/registry.js'
+import {ZERO,ONE,PCT,defs,TOUCH_ANDROID,POINT_MIN,POINT_MAX,type Values} from '../L1/generated/registry.js'
 import {visit,validationSlice,type Clock} from '../L1/bounds.js'
 import type {Scope} from '../L1/scope.js'
 import {craft} from './craft.js'
-import {inkStyle,type Tool} from '../L3/ink.js'
+import {inkStyle,widthKey,type Tool} from '../L3/ink.js'
 // Only reviewed host kernels implement this interface. No guest code receives input.
 export interface ToolRoute {
   begin(e:PointerEvent):void
@@ -11,15 +11,19 @@ export interface ToolRoute {
   cancel():void
   deselect():void
 }
+type Instrument=Tool|'erase'
 export class Tools {
   guide:((p:{x:number;y:number})=>{x:number;y:number})|undefined
   route:ToolRoute|undefined
-  selected:Tool|'erase'='ball'
+  selected:Instrument
+  private readonly refresh:()=>void
   color:string
   eraseMode:Values['tools.eraser.mode']
   private alpha=new Map<string,number>()
   private widths=new Map<string,number>()
-  constructor(private readonly v:Values,doc:Document,host:Window,root:HTMLElement,scope:Scope,now:Clock,android:boolean){
+  constructor(private readonly v:Values,doc:Document,host:Window,root:HTMLElement,scope:Scope,now:Clock,android:boolean,
+    private readonly fit:()=>number=()=>ONE){
+    this.selected=v['tools.ink.defaultTool']
     this.eraseMode=v['tools.eraser.mode']
     const dark=v['ui.theme.mode']==='dark'||v['ui.theme.mode']==='system'&&host.matchMedia('(prefers-color-scheme:dark)').matches
     const theme=root.style
@@ -36,38 +40,83 @@ export class Tools {
     craft(root,v,dark)
     const signal=scope.signal,dock=root.querySelector<HTMLElement>('.dock')!,dialog=root.querySelector('dialog')!
     dock.dataset.layout=v['ui.ux.toolbarLayout']
-    const input=dialog.querySelector('input')!,output=dialog.querySelector('output')!
-    const opacity=doc.createElement('input'),mode=doc.createElement('select')
-    const alphaLabel=doc.createElement('label'),modeLabel=doc.createElement('label')
-    opacity.type='range';opacity.min=String(ONE);opacity.max=String(PCT)
-    alphaLabel.textContent='Opacity';alphaLabel.append(opacity)
-    modeLabel.textContent='Erase';modeLabel.append(mode)
-    visit(['point','stroke','segment'],validationSlice(now),kind=>mode.add(new Option(kind,kind)))
-    mode.value=this.eraseMode
-    mode.onchange=()=>this.eraseMode=mode.value as Values['tools.eraser.mode']
-    opacity.oninput=()=>this.alpha.set(this.selected,opacity.valueAsNumber/PCT)
-    output.after(alphaLabel,modeLabel)
+    const width=dialog.querySelector<HTMLInputElement>('[name=width]')!
+    const number=dialog.querySelector<HTMLInputElement>('#tool-number')!
+    const opacity=dialog.querySelector<HTMLInputElement>('[name=opacity]')!
+    const picker=dock.querySelector<HTMLButtonElement>('.tip-size')!
+    const value=picker.querySelector<HTMLElement>('.tip-value')!
+    const caption=picker.querySelector<HTMLElement>('.tip-kind')!
+    const sample=dialog.querySelector<HTMLElement>('.tip-preview')!
     const list=Array.from(dock.querySelectorAll<HTMLButtonElement>('[data-tool]'))
+    const modeButtons=Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-erase]'))
+    const modeHelp={
+      point:'Erase just the ink inside the circle.',
+      stroke:'Remove each whole stroke the circle touches.',
+      segment:'Remove ink up to the nearest crossings or stroke ends.'
+    }
     const g=validationSlice(now)
-    visit(list,g,b=>b.addEventListener('click',()=>{
-      const tool=b.dataset.tool==='pen'?'ball':b.dataset.tool as Tool|'erase'
-      if(this.route)this.route.deselect()
-      else if(tool===this.selected){
-        dialog.querySelector('h2')!.textContent=b.ariaLabel
-        const key=tool==='erase'?'tools.eraser.diameter':tool==='marker'?'tools.ink.markerWidth':
-          tool==='pencil'?'tools.ink.pencilWidth':tool==='brush'?'tools.ink.brushWidth':'tools.ink.width'
-        input.min=String(defs[key].min);input.max=String(defs[key].max);input.step=String(defs[key].step)
-        output.value=input.value=String(this.widths.get(tool)??v[key])
-        alphaLabel.hidden=tool==='erase';modeLabel.hidden=tool!=='erase'
-        opacity.value=String(this.style(ZERO).opacity*PCT)
-        dialog.showModal();return
-      }
-      {
-        this.selected=tool
-        visit(list,validationSlice(now),item=>item.ariaPressed=String(item===b))
-      }
-    },{signal}))
-    input.addEventListener('input',()=>{this.widths.set(this.selected,input.valueAsNumber);output.value=input.value},{signal})
+    const instrument=(b:HTMLElement)=>b.dataset.tool==='pen'?'ball':b.dataset.tool as Instrument
+    let current=list[ZERO]!
+    const refresh=()=>{
+      const erase=this.selected==='erase',size=String(this.size)
+      const title=current.ariaLabel??'Tool'
+      const kind=erase?'Diameter':'Width'
+      const label=erase?this.eraseMode:''
+      picker.classList.toggle('erasing',erase)
+      picker.title=title+' settings · '+kind+' '+size+(erase?' · '+label:'')
+      picker.setAttribute('aria-description',picker.title)
+      caption.textContent=erase?label:kind
+      value.textContent=size
+      picker.style.setProperty('--tip-width',size+'px')
+      picker.style.setProperty('--tone',this.color)
+      dialog.querySelector('h2')!.textContent=title
+      dialog.querySelector('label')!.textContent=kind
+      number.value=width.value=size
+      dialog.querySelector<HTMLElement>('.tool-opacity')!.hidden=erase
+      dialog.querySelector<HTMLElement>('.erase-options')!.hidden=!erase
+      dialog.querySelector('p')!.textContent=modeHelp[this.eraseMode]
+      visit(modeButtons,validationSlice(now),b=>b.ariaPressed=String(b.dataset.erase===this.eraseMode))
+      opacity.value=String(Math.round(this.style(ZERO).opacity*PCT))
+      dialog.querySelector('output')!.value=opacity.value+'%'
+      sample.classList.toggle('erasing',erase)
+      sample.style.setProperty('--tip-width',size+'px')
+      sample.style.setProperty('--tone',erase?'var(--accent)':this.color)
+      sample.style.setProperty('--strength',erase?'1':String(opacity.valueAsNumber/PCT))
+    }
+    this.refresh=refresh
+    const open=()=>{
+      this.route?.deselect()
+      const {min,max,step}=this.bounds()
+      visit([width,number],validationSlice(now),field=>{
+        field.min=String(min);field.max=String(max);field.step=String(step)
+      })
+      refresh();dialog.showModal()
+    }
+    opacity.min=String(ONE);opacity.max=String(PCT)
+    opacity.oninput=()=>{this.alpha.set(this.selected,opacity.valueAsNumber/PCT);refresh()}
+    picker.onclick=open
+    visit(modeButtons,g,b=>b.onclick=()=>{
+      this.eraseMode=b.dataset.erase as Values['tools.eraser.mode'];refresh()
+    })
+    const choose=(b:HTMLButtonElement)=>{
+      current=b;this.selected=instrument(b)
+      visit(list,validationSlice(now),item=>item.ariaPressed=String(item===b))
+      refresh()
+    }
+    visit(list,g,b=>{
+      if(instrument(b)===this.selected)choose(b)
+      b.setAttribute('aria-haspopup','dialog')
+      b.addEventListener('click',()=>{
+        if(this.route)this.route.deselect()
+        else if(b===current){open();return}
+        choose(b)
+      },{signal})
+    })
+    width.oninput=()=>this.resize(width.valueAsNumber)
+    number.onfocus=()=>number.select()
+    const typed=()=>Number.isFinite(number.valueAsNumber)?this.resize(number.valueAsNumber):refresh()
+    number.onchange=typed
+    dialog.querySelector('form')!.onsubmit=()=>{typed()}
     dialog.addEventListener('click',e=>{
       const b=dialog.getBoundingClientRect()
       if(e.target===dialog&&(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)){e.preventDefault();dialog.close()}
@@ -80,21 +129,38 @@ export class Tools {
       b.style.setProperty('--tone',color);b.append(doc.createElement('span'));palette.append(b)
       b.addEventListener('click',()=>{
         this.color=b.style.getPropertyValue('--tone')||color
+        refresh()
         visit(Array.from(palette.children),validationSlice(now),item=>item.ariaPressed=String(item===b))
       },{signal})
     })
   }
-  nudge(direction:number){
-    const tool=this.selected,key=tool==='erase'?'tools.eraser.diameter':tool==='marker'?'tools.ink.markerWidth':tool==='brush'?'tools.ink.brushWidth':tool==='pencil'?'tools.ink.pencilWidth':'tools.ink.width'
-    const {min,max,step}=defs[key]
-    const value=Math.min(max!,Math.max(min!,(this.widths.get(tool)??this.v[key])+direction*step!))
-    this.widths.set(tool,value);return String(Math.round(value*PCT)/PCT)
+  get size(){return this.widths.get(this.selected)??this.v[widthKey(this.selected)]}
+  // The dial is calibrated at the displayed 100%. Store the converted width
+  // with the stroke so replay on another screen uses the original geometry.
+  get documentSize(){return this.size/(this.fit()||ONE)}
+  get nibAngle(){return this.v['render.inkVisuals.nibAngle']}
+  private bounds(){
+    const def=defs[widthKey(this.selected)]
+    if(this.selected!=='erase')return def
+    const inherited=this.v['tools.eraser.diameter']
+    return {min:Math.min(POINT_MIN,inherited),max:Math.max(POINT_MAX,inherited),step:def.step}
   }
-  get diameter(){return this.widths.get('erase')??this.v['tools.eraser.diameter']}
+  setColor(color:string){this.color=color;this.refresh()}
+  private resize(next:number){
+    const {min,max,step}=this.bounds()
+    const clamped=Math.min(max!,Math.max(min!,Math.round(next/step!)*step!))
+    this.widths.set(this.selected,Math.round(clamped*PCT)/PCT)
+    this.refresh()
+  }
+  nudge(direction:number){
+    this.resize(this.size+direction*defs[widthKey(this.selected)].step!)
+    return String(this.size)
+  }
   style(seed:number){
-    const style=inkStyle(this.v,this.selected==='erase'?'ball':this.selected,this.color,seed)
-    style.width=this.widths.get(this.selected)??style.width
-    style.opacity=this.alpha.get(this.selected)??style.opacity
+    const tool=this.selected==='erase'?'ball':this.selected
+    const style=inkStyle(this.v,tool,this.color,seed)
+    style.width=(this.widths.get(tool)??style.width)/(this.fit()||ONE)
+    style.opacity=this.alpha.get(tool)??style.opacity
     return style
   }
 }

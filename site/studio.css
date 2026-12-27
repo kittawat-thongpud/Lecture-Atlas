@@ -8,6 +8,15 @@ body{font:500 1rem/1.4 "Segoe UI",system-ui,sans-serif}
 .paper{background:var(--sheet);will-change:transform;transform-origin:0 0}
 .paper canvas{pointer-events:none;transform:translateZ(0)}
 .lui-ink{cursor:crosshair;outline:none}
+.lui-ink.tracking-tip{cursor:none}
+.tool-tip{position:absolute;top:0;left:0;pointer-events:none;border-radius:50%;border:1px solid currentColor;
+  box-shadow:0 0 0 1px var(--sheet);will-change:transform}
+.tool-tip[data-tip=erase]{border-width:1.5px}
+.tool-tip[data-tip=brush]{border-style:dashed}
+.tool-tip[data-tip=pencil]{background:currentColor}
+.tool-tip:is([data-tip=fountain],[data-tip=marker]){border-radius:2px}
+.tool-tip[data-tip=marker]{background:color-mix(in srgb,currentColor 25%,transparent)}
+.studio header [data-action]:disabled{opacity:.32;cursor:default}
 .rail,dialog{background:var(--sheet);color:var(--ink);border:1px solid color-mix(in srgb,var(--ink) 14%,transparent);border-radius:calc(var(--gap)*2);box-shadow:0 4px 18px #27145214,0 1px 4px #30204208}
 .rail{display:flex;position:absolute;align-items:center;padding:calc(var(--gap)/2);gap:calc(var(--gap)/2);max-width:calc(100% - 2*var(--gap));overflow:auto}
 button,.emblem{display:grid;place-items:center;flex:none;min-inline-size:var(--target);min-block-size:var(--target);background:transparent;color:inherit;border:0;font:inherit;border-radius:calc(var(--gap)*1.5);cursor:pointer;position:relative}
@@ -29,6 +38,36 @@ header svg{width:calc(var(--target)*.48)}
 .wells{display:flex;border-left:1px solid color-mix(in srgb,var(--ink) 16%,transparent);padding-left:var(--gap)}
 .wells span{height:calc(var(--target)*var(--fill));aspect-ratio:1;border-radius:100%;background:var(--tone);box-shadow:inset 0 1px 4px #10092135;position:relative}
 .wells [aria-pressed=true] span{outline:2px solid var(--tone);outline-offset:2px}
+.dock .tip-size{display:flex;justify-content:center;gap:.45em;padding:0 .5em;inline-size:10.5em;
+  background:color-mix(in srgb,var(--accent) 9%,var(--sheet));font-weight:600;font-size:.9em;font-variant-numeric:tabular-nums}
+.dock .tip-size svg{width:1em;opacity:.74}
+.tip-sample{display:grid;place-items:center;width:1.2em}
+.tip-sample::before{content:"";width:clamp(.3em,var(--tip-width),1.2em);aspect-ratio:1;border-radius:50%;background:var(--tone);box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 22%,transparent)}
+.erasing .tip-sample::before{background:var(--sheet);outline:1.5px solid var(--ink)}
+.tip-caption{white-space:nowrap;text-transform:capitalize}
+.tip-kind{font-size:.94em;font-weight:500;opacity:.78}
+.studio .tool-config{width:min(23rem,94vw);padding:calc(var(--gap)*2);max-height:92dvh;overscroll-behavior:contain;font-variant-numeric:tabular-nums}
+.tool-config [hidden]{display:none}
+.tool-config .tool-title,.tool-config .tool-row{display:flex;align-items:center;justify-content:space-between;gap:var(--gap);font-weight:600}
+.tool-config .tool-title h2{font-size:1.2em;margin:0}
+.tool-config .tool-title button{padding:0 .8em;color:var(--ink);background:color-mix(in srgb,var(--accent) 16%,var(--sheet))}
+.tool-config .tip-preview{position:relative;display:grid;place-items:center;overflow:hidden;border-radius:calc(var(--gap)*1.5);background:color-mix(in srgb,var(--ink) 5%,var(--sheet));margin-bottom:var(--gap)}
+.tool-config .tip-preview svg{width:100%;height:clamp(3rem,12dvh,6rem);stroke:var(--tone);opacity:var(--strength);stroke-width:min(var(--tip-width),48px)}
+.tool-config .tip-preview.erasing svg{stroke-width:7}
+.tool-config .tip-preview.erasing span{position:absolute;width:min(var(--tip-width),4rem);aspect-ratio:1;border-radius:50%;background:var(--sheet);outline:1.5px solid var(--ink);box-shadow:0 2px 7px #16172c24}
+.tool-config input[type=range]{width:100%;min-width:0;accent-color:var(--accent);margin:0;min-height:var(--target);cursor:pointer}
+.tool-config input[type=number]{background:var(--sheet);color:var(--ink);font:inherit;text-align:center;min-height:var(--target);width:5em;border-radius:var(--gap);border:1px solid color-mix(in srgb,var(--ink) 24%,transparent);user-select:text}
+.tool-config .erase-modes{display:grid;grid-template-columns:repeat(3,1fr);background:color-mix(in srgb,var(--ink) 7%,var(--sheet));padding:4px;border-radius:calc(var(--gap)*1.5);margin:var(--gap) 0}
+.tool-config .erase-modes button{min-width:0;padding-inline:.25em;background:none;color:var(--ink);border-radius:var(--gap);font-size:.94em}
+.tool-config .erase-modes [aria-pressed=true]{box-shadow:0 1px 5px #17192c25;background:var(--sheet);font-weight:650}
+.tool-config .erase-options p{margin:.6em 0 .2em;font-size:.9em;opacity:.8;min-height:2.8em}
+@media(max-width:520px){
+  .dock .tip-size{flex:1 1 5em;max-width:9em;padding:0 .25em;gap:.25em}
+  .tip-caption{display:grid;line-height:1.2}
+  .tip-kind{font-size:.8em}
+  .dock .tip-size svg{display:none}
+}
+@media(max-width:410px){.dock .tip-sample{display:none}}
 .zoom{bottom:var(--gap);left:var(--gap)}
 .zoom button:not([data-scale=reset]){font-size:1.5em;color:var(--accent)}
 dialog{padding:calc(var(--gap)*3);width:min(22rem,95%);overflow:auto}

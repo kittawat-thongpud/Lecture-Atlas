@@ -72,6 +72,7 @@ export class Covers {
     }
   }
   object(swap:()=>void,paired:boolean){this.order.object(swap,paired)}
+  observe(notify:(undo:boolean,redo:boolean)=>void){this.order.observe(notify)}
   ink(){this.order.note('ink')}
   commit(m:Mask){
     const e=seal(this.paper.ownerDocument.defaultView!.crypto.randomUUID(),m)

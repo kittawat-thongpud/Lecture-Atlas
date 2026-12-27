@@ -5,7 +5,7 @@ import {type Box,type Chunk,order} from './rtree.js'
 import {Scene,type Shape} from './edit.js'
 import {type Tile,raster,type RasterPort} from './tiles.js'
 import {type Sweep} from './geometry.js'
-import {paint} from './paint.js'
+import {MaskPainter} from './paint.js'
 
 export interface Plane {lo:number;hi:number;marker:boolean}
 export class InkWorker {
@@ -39,14 +39,17 @@ export class InkWorker {
     const g=new Bound((count+ONE)*passes,this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
     return order(Array.from(unique.values()),g)
   }
-  render(tile:Tile,epoch:number,plane:Plane){
+  render(tile:Tile,epoch:number,plane:Plane,lookup?:(id:string)=>Shape|undefined){
     const runs=this.ordered(tile.region,plane)
     raster(this.port,tile,epoch,c=>{
       const g=new Bound(runs.length,this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
-      visit(runs,g,row=>{
-        const shape=this.scene.get(row.stroke.id)!
-        paint(c,shape.source,shape.cuts,this.v,this.now)
-      })
+      const painter=new MaskPainter(c,this.v,this.now)
+      try{
+        visit(runs,g,row=>{
+          const shape=lookup?lookup(row.stroke.id):this.scene.get(row.stroke.id)
+          if(shape)painter.draw(shape)
+        })
+      }finally{painter.close()}
     })
     this.renders++
   }
