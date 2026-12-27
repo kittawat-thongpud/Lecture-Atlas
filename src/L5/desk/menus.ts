@@ -41,7 +41,7 @@ export function insertMenu(lib:Shelf){
 }
 export function optionsMenu(lib:Shelf){
  const {d}=lib.current(),writing=d.type==='Note'||d.type==='HTML',drawing=!writing&&d.type!=='Board'
- const settings=writing?'':item('paper','paper','Page settings')+(drawing?item('toolbar','pen','Toolbar order'):'')+item('configure','settings','Advanced settings')+'<hr>'
+ const settings=(writing?'':item('paper','paper','Page settings')+(drawing?item('toolbar','pen','Toolbar order'):''))+item('configure','settings','App settings')+(drawing?item('extensions','grid','Extensions'):'')+'<hr>'
  const specific=d.type==='PDF'?item('toc','list','Contents and search')+item('readOnly','open','Toggle reading mode')+item('ocrPage','search','Recognize scanned text'):
   d.type==='Board'?item('slides','list','Presentation order'):d.type==='HTML'?item('allowHost','link','Lesson resources'):''
  menu('Document menu',settings+item('edit','edit','Rename and tags',d.id)+item('details','info','File details',d.id)+item('references','link','Links and backlinks',d.id)+specific+
@@ -56,12 +56,12 @@ export function pager(d:Entry,p:Page){
   button('next','right','Next page').replace('<button',i+ONE<d.pages.length?'<button':'<button disabled')+
   (d.type==='Canvas'?button('pageAdd','plus','Blank page'):''))+'</div>'
 }
-export function slides(d:Entry,p:Page,flow=false){
+export function slides(d:Entry,p:Page){
  return list(d.pages,(o,i)=>{
   const label='Page '+(i+ONE)
-  const poster=`<span class="poster" style="background-color:${E(o.paper)}"><img alt="" loading="lazy" ${flow?'':'data-ratio="'+(o.w/o.h)+'"'} data-asset="preview/${E(o.id)}"></span>`
-  return `<article class="card" data-page="${E(o.id)}" draggable="${!flow&&d.type==='Canvas'}">
-   ${button(flow?'openSheet':'page','',label,o.id,'thumb '+(p===o?'selected':''),poster)}
+  const poster=`<span class="poster" style="background-color:${E(o.paper)}"><img alt="" loading="lazy" data-ratio="${o.w/o.h}" data-asset="preview/${E(o.id)}"></span>`
+  return `<article class="card" data-page="${E(o.id)}" draggable="${d.type==='Canvas'}">
+   ${button('page','',label,o.id,'thumb '+(p===o?'selected':''),poster)}
    <div class="pageName"><span class="clip">${o.mark?(i+ONE)+' · '+E(o.mark):label}</span>${button('pageMenu','more','Page options',o.id)}</div></article>`
  })
 }
@@ -70,35 +70,8 @@ export function pagePicker(lib:Shelf,undo:boolean){
  const mode=(long:boolean)=>cmd('go',long?'flow':'single',long?'Continuous':'Single page',long?'long':'read','viewMode').replace('<button','<button aria-pressed="'+(flow===long)+'"')
  show('Pages','<div class="layoutSwitch">'+mode(false)+mode(true)+'</div><div class="slides">'+slides(d,p)+'</div>'+
   '<div class="slideActions">'+(d.type==='Canvas'?(undo?button('undoPage','restore','Undo page change'):'')+cmd('pageAdd','plus','Blank page','','primary'):'')+
-  (!flow?cmd('views','bookmark','Saved views','','btn'):'')+'</div>','','page-picker')
+  cmd('views','bookmark','Saved views','','btn')+'</div>','','page-picker')
  const el=modal()
  onPanelClose(assets(lib,el))
  el.querySelector('.selected')?.scrollIntoView({block:'nearest'})
-}
-export function flowLayout(lib:Shelf){
- const {d,p,t}=lib.current()
- const main=$('main')
- main.innerHTML='<div class="flow-stack"><div class="continuous">'+slides(d,p,true)+'</div></div>'+pager(d,p)
- const root=main.querySelector<HTMLElement>('.continuous')!
- const thumbs=Array.from(root.querySelectorAll<HTMLElement>('.thumb'))
- each(thumbs,(el,i)=>{const o=d.pages[i]!;el.style.aspectRatio=String(o.w/o.h)})
- const stop=assets(lib,main)
- let observer:IntersectionObserver|undefined
- const layout=new ResizeObserver(()=>{
-  observer?.disconnect()
-  // A narrow band at the viewport center chooses the current slide even
-  // when a page is taller than the viewport or the tablet rotates.
-  const margin=Math.max(ZERO,Math.floor(main.clientHeight*HALF)-ONE)
-  observer=new IntersectionObserver(rows=>each(rows,r=>{
-   if(!r.isIntersecting)return
-   const el=r.target as HTMLElement,i=thumbs.indexOf(el)
-   root.querySelector('.selected')?.classList.remove('selected')
-   el.classList.add('selected')
-   t.page=d.pages[i]!.id
-   main.querySelector('.pageBar')!.outerHTML=pager(d,d.pages[i]!)
-  }),{root:main,rootMargin:'-'+margin+'px 0px'})
-  each(thumbs,el=>observer!.observe(el))
- })
- layout.observe(main)
- return {root,cleanup:()=>{layout.disconnect();observer?.disconnect();stop()}}
 }

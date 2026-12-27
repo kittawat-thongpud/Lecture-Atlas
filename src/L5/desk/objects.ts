@@ -13,6 +13,7 @@ import {asBlob,upload} from './imports.js'
 import {shapePicker} from './menus.js'
 import {Artwork,image,make} from './art.js'
 import {project,TransformPreview} from './transform.js'
+import {colorPicker,rememberColor} from './palette.js'
 import {Selection} from './selection.js'
 import {ruler} from './ruler.js'
 import {editImage} from './photo.js'
@@ -67,6 +68,7 @@ export class Objects{
   this.v.history(back?'undo':'redo')
   await this.ready
  }
+ loaded(){return this.ready}
  async flush(){
   await this.ready
   const {v}=this
@@ -146,8 +148,10 @@ export class Objects{
    b.addEventListener('click',()=>{prefs.inkSlot=i},{signal})
    b.addEventListener('click',()=>{
     if(b.ariaPressed!=='true')return
-    this.form('Ink color',input('Color',b.style.getPropertyValue('--tone'),'tone','color'),'Apply',async()=>{
-     v.tools.setColor(field('tone'));b.style.setProperty('--tone',v.tools.color);prefs.wells![i]=v.tools.color;await this.lib.save()
+    colorPicker(this.lib,v,'Ink color',b.style.getPropertyValue('--tone'),tone=>{
+     v.tools.setColor(tone);b.style.setProperty('--tone',tone);prefs.wells![i]=tone
+     rememberColor(this.lib,tone)
+     void this.lib.save().catch(this.fail)
     })
    },{signal,capture:true})
   })
@@ -168,7 +172,9 @@ export class Objects{
  private async insert(o:Item,replace:string[]=[]){
   demand(!this.v.scope.signal.aborted,'Document changed')
   const c=this.v.cam.doc({x:innerWidth*HALF,y:innerHeight*HALF})
-  o.x=c.x-o.w*HALF;o.y=c.y-o.h*HALF
+  const place=(x:number,size:number,max:number)=>this.lib.s.mode==='long'
+   ?Math.max(ZERO,Math.min(x-size*HALF,max-size)):x-size*HALF
+  o.x=place(c.x,o.w,this.p.w);o.y=place(c.y,o.h,this.p.h)
   if(replace.length)await this.v.adjust({ids:replace,remove:true,angle:ZERO,cx:ZERO,cy:ZERO,dx:ZERO,dy:ZERO,scale:ONE})
   this.remember(!!replace.length);add(this.p.items,o)
   if(o.kind==='Card')add(this.d.slides,o.id)

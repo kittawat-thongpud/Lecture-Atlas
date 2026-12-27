@@ -1,5 +1,8 @@
 export const $=(id:string)=>document.getElementById(id)!, E=(s:unknown)=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 function paths():Record<string,string>{return {
+ dropper:'M14 7l4-4a2.1 2.1 0 013 3l-4 4m-5-5 7 7M13 7l-9 9-1 5 5-1 9-9M8 14h5',
+ palette:'M12 3a9 9 0 100 18c3 0 3-2 2-3s-1-3 1-3h2a5 5 0 005-5c0-4-5-7-10-7M7 11h.1m3-4h.1m5 0h.1m3 4h.1',
+ touch:'M9 12V5a2 2 0 014 0v6-2a2 2 0 014 0v2a2 2 0 014 0v4c0 3-2 6-5 6h-4a6 6 0 01-4-2l-5-6a2 2 0 013-2l3 3z',
  up:'M12 20V4m-6 6 6-6 6 6',down:'M12 4v16m-6-6 6 6 6-6',
  wand:'M3 19 15 7l3 3L6 22zM12 10l3 3M6 3v6M3 6h6M19 14v6m-3-3h6M17 2v3m-1.5-1.5h3',
  ruler:'M2 16 16 2l6 6L8 22zM6 12l3 3M9 9l2 2M12 6l3 3M15 3l2 2',

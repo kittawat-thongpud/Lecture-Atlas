@@ -9,10 +9,12 @@ const defaults=()=>({doubleTap:'Toggle eraser',squeeze:'Toggle eraser',slideUp:'
 const keys=()=>({'Toggle eraser':'E','Pen':'P','Select':'V','Undo':'Ctrl+Z','Redo':'Ctrl+Shift+Z','Delete':'Delete','Next page':'PageDown','Previous page':'PageUp','Next color':'C','Next pen':'B'})
 export function bindingPanel(lib:Shelf){
  const gestures=['Off',...Object.keys(keys()),'Increase width','Decrease width']
- return '<details><summary>Shortcuts · Pen and keyboard</summary><p>Focus Pen Pro</p><div class="dims">'+
- list(Object.entries(defaults()),([k,v])=>select(k,'pen-'+k,gestures,lib.s.shortcuts?.[k]??v))+
- '</div><p>PDF slides change pages by default.</p><div class="dims">'+list(['slideUp','slideDown'],(k,i)=>select('PDF · '+k,'pen-pdf'+k,gestures,lib.s.shortcuts?.['pdf'+k]??(i?'Next page':'Previous page')))+
- '</div><p>Keyboard · press a key to assign it. Escape clears a binding.</p><div class="dims">'+list(Object.entries(keys()),([k,v])=>'<label>'+k+'<input readonly data-hotkey name="key-'+k+'" value="'+E(lib.s.shortcuts?.[k]??v)+'"></label>')+'</div></details>'
+ const names:Record<string,string>={doubleTap:'Double tap',squeeze:'Squeeze',slideUp:'Slide up',slideDown:'Slide down',primary:'First button',secondary:'Second button'}
+ return '<div class="pref-list">'+
+ list(Object.entries(defaults()),([k,v])=>select(names[k]!, 'pen-'+k,gestures,lib.s.shortcuts?.[k]??v))+
+ list(['slideUp','slideDown'],(k,i)=>select('PDF · '+names[k],'pen-pdf'+k,gestures,lib.s.shortcuts?.['pdf'+k]??(i?'Next page':'Previous page')))+
+ '</div><h3>Keyboard shortcuts</h3><p>Select an action and press a key. Escape clears the shortcut.</p><div class="pref-list">'+
+ list(Object.entries(keys()),([k,v])=>'<label>'+k+'<input readonly data-hotkey name="key-'+k+'" value="'+E(lib.s.shortcuts?.[k]??v)+'"></label>')+'</div>'
 }
 export function readBindings(){
  const result:Record<string,string>={},used=new Set<string>(['Ctrl+C','Ctrl+V','Ctrl+X','Ctrl+K','Ctrl+Shift+T','Backspace'])

@@ -1,6 +1,6 @@
 import {textLayer} from './pdftext.js'
 import {htmlPreview} from './ui.js'
-import {ZERO,ONE,defaults as cfg} from '../../L1/generated/registry.js'
+import {ZERO,ONE,HALF,defaults as cfg} from '../../L1/generated/registry.js'
 import {demand} from '../../L1/storage/db.js'
 import {Shelf,page,add,clock,uuid,choose,transform,each,type Entry,type Link,type Page} from '../../L4/library/catalog.js'
 import {wakeDeadline} from '../../L1/scheduler.js'
@@ -15,11 +15,12 @@ import {list,cmd,button,input,item,field,show,modal} from './ui.js'
 import {$,I,E,kind} from './icons.js'
 import {appendPdf,duplicate} from './pages.js'
 import type {Ports,Studio,Form,Change,Report} from './ports.js'
-import {pagePicker,pager,menuButtons,flowLayout,optionsMenu,insertMenu} from './menus.js'
+import {pagePicker,pager,menuButtons,optionsMenu,insertMenu} from './menus.js'
 import {pageSettings} from './page-setup.js'
-import {continuous} from './continuous.js'
+import {Continuous,type Location} from './continuous.js'
 export class Editor{
- private finishFlow:(()=>Promise<void>)|undefined
+ private flow:Continuous|undefined
+ private memory:{key:string;tools:ReturnType<Studio['tools']['snapshot']>;select:boolean;zoom:number;reading:boolean;guide:Studio['tools']['guide']}|undefined
  private studio:Awaited<ReturnType<typeof boot>>|undefined
  private objects:Objects|undefined
  private cleanup:(()=>void)|undefined
@@ -28,14 +29,64 @@ export class Editor{
  private update:(()=>void)|undefined
  private resumeSlide=''
  private invalidate=false
- constructor(readonly lib:Shelf,readonly setup:ReturnType<typeof native>,readonly ports:Ports,readonly form:Form,readonly editName:(doc:Entry)=>void,readonly warn:Report,readonly tell:(s:string)=>void){}
+ constructor(readonly lib:Shelf,readonly setup:ReturnType<typeof native>,readonly ports:Ports,readonly form:Form,readonly editName:(doc:Entry)=>void,readonly warn:Report,readonly tell:(s:string)=>void,private run:(task:()=>Promise<void>)=>Promise<void>){}
+ get view(){return this.studio?.view}
+ hasPaper(){return !!this.studio}
+ private strip(){
+  return new Continuous(this.lib,(p,where)=>this.turn(p,where),this.run,this.warn)
+ }
+ async layout(long:boolean){
+  const {lib,studio}=this
+  if(!studio||!!this.flow===long)return
+  const {t}=lib.current()
+  if(long){
+   this.flow=this.strip()
+   this.flow.attach(studio.view)
+  }else{
+   this.flow?.close();this.flow=undefined
+   if(studio.view.cam.y>innerHeight||studio.view.cam.y+lib.current().p.h*studio.view.cam.zoom<ZERO)studio.view.reset()
+  }
+  lib.s.mode=long?'long':'read';t.continuous=long
+  await lib.save()
+ }
+ private remember(){
+  const view=this.studio?.view
+  if(!view)return
+  this.memory={key:this.lib.current().t.key,tools:view.tools.snapshot(),select:view.root.classList.contains('selecting'),
+   zoom:view.cam.zoom,reading:view.root.classList.contains('readingOnly'),guide:view.tools.guide}
+ }
+ private async turn(p:Page,where:Location){
+  const {lib}=this,{p:prior}=lib.current()
+  if(!this.flow||prior===p)return
+  await this.flush()
+  const base=await this.base(p)
+  await this.flow.freeze()
+  await this.remount(p,where,base)
+  await lib.save()
+ }
+ async refreshSettings(){
+  if(!this.studio)return
+  const {p}=this.lib.current(),{x,y,zoom}=this.studio.view.cam
+  await this.remount(p,{x,y,zoom},await this.base(p))
+ }
+ private async remount(p:Page,where:Location,base:Awaited<ReturnType<Editor['base']>>){
+  const {t,d}=this.lib.current()
+  this.remember()
+  await this.studio?.dispose()
+  this.studio=undefined;this.objects=undefined
+  t.page=p.id
+  const bar=$('main').querySelector('.pageBar')!
+  bar.outerHTML=pager(d,p)
+  $('context').replaceChildren()
+  await this.sheet(base,where)
+ }
+
  rename(){
   const {d}=this.lib.current()
   const label=document.querySelector('#app header strong,#main .docTitle')
   if(label)label.textContent=d.title
  }
  async flush(){
-  await this.finishFlow?.()
   this.later?.();this.later=undefined
   await this.studio?.drain()
   if(this.update){this.update();await this.lib.save()}
@@ -43,8 +94,10 @@ export class Editor{
  }
  async leave(){
   await this.flush()
+  this.remember()
+  this.flow?.close();this.flow=undefined
   if(this.studio)await this.studio.dispose()
-  this.finishFlow=undefined;this.objects=undefined;this.studio=undefined
+  this.objects=undefined;this.studio=undefined
   this.cleanup?.();this.cleanup=undefined;this.update=undefined
  }
  private linkLabel(link:Link){
@@ -80,20 +133,21 @@ export class Editor{
    this.later?.();this.later=wakeDeadline(cfg['documents.html.previewDelayMs'],()=>{render();save()})
   }
  }
+ private async base(p:Page){
+  const file=p.source?await this.lib.blob(p.source):undefined
+  return file?await raster(this.ports.openPdf,file,p.number!,p.w):undefined
+ }
  async show(){
-  const {lib}=this,{d,p,t}=lib.current(),m=lib.s.mode
-  if(m==='long'){
-   const {root,cleanup}=flowLayout(lib)
-   this.cleanup=cleanup
-   if(d.type==='Canvas')this.finishFlow=continuous(lib,root,this.warn)
-   root.querySelector('.selected')?.scrollIntoView({block:'center'})
-   return
-  }
+  const {lib}=this,{d,p,t}=lib.current()
   if(d.type==='HTML'||d.type==='Note'){this.writing(d);return}
-  const file=p.source?await lib.blob(p.source):undefined
-  const base=file?await raster(this.ports.openPdf,file,p.number!,p.w):undefined
-  const board=d.type==='Board'
   $('main').innerHTML=`<div class="editBar">${menuButtons()}</div>${pager(d,p)}<div id="context"></div>`
+  if(lib.s.mode==='long'&&d.type!=='Board'){this.flow=this.strip();t.continuous=true}
+  await this.sheet(await this.base(p))
+ }
+ private async sheet(base:Awaited<ReturnType<Editor['base']>>,where?:Location){
+  const {lib}=this,{d,p,t}=lib.current(),board=d.type==='Board'
+  let memory=this.memory?.key===t.key?this.memory:undefined
+  this.memory=undefined
   const ready=(view:Studio)=>{
    view.root.classList.toggle('board',board)
    const label=view.root.querySelector('strong')!
@@ -109,8 +163,27 @@ export class Editor{
    }
    this.objects=new Objects(lib,view,this.form,this.warn,this.tell)
    this.objects.mount()
+   if(memory){
+    view.tools.restore(memory.tools)
+    if(memory.select&&!board)view.root.querySelector<HTMLButtonElement>('[data-do=select]')?.click()
+    if(memory.guide&&$('straightedge')){
+     view.tools.guide=memory.guide
+     view.root.querySelector('[data-do=ruler]')!.ariaPressed='true'
+    }
+    if(this.flow&&!where){
+     view.cam.set(memory.zoom,{x:innerWidth*HALF,y:innerHeight*HALF},false)
+     view.cam.x=(innerWidth-p.w*view.cam.zoom)*HALF
+     view.cam.y=(innerHeight-p.h*view.cam.zoom)*HALF
+     view.invalidate()
+    }
+   }
+   this.flow?.attach(view,where)
   }
   this.studio=await boot(document,window,this.ports.openPdf,this.ports.bundles,{page:p.inkKey??p.id,key:p.id==='canvas'&&lib.s.groups[ZERO]===lib.g?'local/canvas':'view/'+t.key+'/'+p.id,size:{width:p.w,height:p.h},ready,setup:this.setup,fail:this.warn})
+  if(memory?.reading&&d.type==='PDF')await textLayer(lib,p,this.studio.view,this.ports)
+  if(where)await this.objects?.loaded()
+  // A later settings remount restores its own camera and configuration.
+  memory=undefined;where=undefined
  }
  private snapshot(d:Entry){
   const past=this.undo.get(d.id)??[]
@@ -121,7 +194,7 @@ export class Editor{
   const lib=this.lib
   if(a==='references'){await this.links(lib.doc(id)!);return}
   const {d,p,t}=lib.current(),index=d.pages.indexOf(p),pageBy=(key:string)=>lib.pageOf(d,key)
-  const goto=(o:Page,single=false)=>change(()=>{t.page=o.id;if(single||lib.s.mode!=='long')lib.s.mode='read'})
+  const goto=(o:Page,single=false)=>change(()=>{t.page=o.id;if(single||lib.s.mode!=='long'){lib.s.mode='read';t.continuous=false}})
   const pages=()=>pagePicker(lib,!!this.undo.get(d.id)?.length)
   const back=async()=>{
    await change(()=>{
@@ -208,7 +281,7 @@ export class Editor{
    }
    case 'insert':insertMenu(lib);return
    case 'options':optionsMenu(lib);return
-   case 'configure':this.studio?.configure();return
+   case 'extensions':this.studio?.extensions();return
    case 'toolbar':case 'views':case 'elements':this.studio?.openTools(a);return
    case 'focus':document.body.classList.toggle('focusPage');return
    case 'readOnly':await textLayer(lib,p,this.studio!.view,this.ports);return

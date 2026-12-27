@@ -24,7 +24,7 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
   const plugins=new PluginSettings()
   const prepare=()=>new Pilots(view,plugins,bundles,now,address.workspace,()=>plugins.refresh())
   let pilots=prepare()
-  plugins.install(doc,dialog,()=>view,now,()=>pilots)
+  const extensions=plugins.install(doc,dialog,()=>view,now,()=>pilots,!!opts)
   const get=<T extends HTMLElement=HTMLElement>(q:string)=>dialog.querySelector<T>(q)!
   const btn=(k:string)=>get<HTMLButtonElement>('[data-'+k+']')
   const select=(k:string)=>get<HTMLSelectElement>('[data-'+k+']')
@@ -226,7 +226,7 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
     if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)void close()
   }
   attach()
-  return {get view(){return view},configure:()=>trigger.click(),openTools:(section:string)=>openTools(section),async drain(){
+  return {get view(){return view},extensions,configure:()=>trigger.click(),openTools:(section:string)=>openTools(section),async drain(){
     if(writing||model.current||view.active())throw Error('Finish editing before switching')
     await view.settle()
     if(view.writer?.blocked)await view.writer.retry()

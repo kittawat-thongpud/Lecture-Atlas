@@ -65,23 +65,12 @@
 #desk .slides .pageName button{min-width:36px;min-height:36px;width:36px;height:36px}
 #desk .slides .poster canvas{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
 #desk .slides .thumb.selected{outline:none}
-#desk.flowing{grid-template-columns:minmax(0,1fr)}
-#desk.flowing aside{display:none}
-#desk.flowing.drawer aside{visibility:visible;display:flex;position:fixed;inset:0 auto 0 0;width:min(280px,85vw);z-index:20}
-#desk .flow-stack .flow-controls input[type=color]{border:0;background:none;width:36px;height:34px;cursor:pointer}
-#desk .flow-stack .flow-controls input[type=color]::-webkit-color-swatch{border-radius:8px;border:1px solid var(--line)}
-#desk .flow-stack .flow-controls input[type=range]{accent-color:var(--blue)}
 body:has(#desk.drawing) #app .studio:not(.editor-ready) :is(header.rail,.dock,.zoom){visibility:hidden}
-body:has(#app .studio:not(.editor-ready)) #desk.drawing :is(.editBar,.pageBar){visibility:hidden}
-#desk .slides .poster img,#desk .continuous .poster img{background:transparent}
+body:has(#app:not(.switching-page) .studio:not(.editor-ready)) #desk.drawing :is(.editBar,.pageBar){visibility:hidden}
+#desk .slides .poster img{background:transparent}
 #desk .slideActions{display:flex;align-items:center;gap:4px;padding-top:12px;border-top:1px solid var(--line);margin-top:8px;flex-wrap:wrap}
 #desk .slideActions:empty{display:none}
 #desk .slideActions [data-do=views]{margin-left:auto}
-#desk .flow-stack{padding:0 12px 90px;max-width:1000px;margin:auto}
-#desk .flow-stack .continuous{padding-top:14px}
-#desk .flow-stack .card{padding:0;border-radius:5px}
-#desk .flow-stack .pageName{margin:0;align-items:center;padding:0 12px}
-#desk .flow-stack .flow-controls{border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);width:max-content;max-width:100%;margin:auto;top:10px;padding:6px 14px}
 #desk dialog.page-setup{width:min(620px,95vw)}
 #desk .page-setup .paper-form,#desk .page-setup .dimensions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
 #desk .page-setup .dimensions{gap:12px}
@@ -113,3 +102,13 @@ body:has(#app .studio:not(.editor-ready)) #desk.drawing :is(.editBar,.pageBar){v
 #desk.drawing.drawer{z-index:5}
 #desk .page-setup .paper-form label{display:grid;grid-template-columns:1fr;gap:6px;font-weight:550;margin:0 0 13px}
 #desk .page-setup .paper-form :is(input[type=number],select){height:40px;width:100%;padding:6px 10px;background:var(--sheet);border:1px solid var(--line);border-radius:10px;color:var(--ink)}
+
+/* The strip uses the editor camera. Only the current sheet accepts input. */
+body>.continuous{position:fixed;inset:0;overflow:hidden;pointer-events:none}
+body>.continuous .sheet-preview{position:absolute;transform-origin:0 0;box-shadow:0 1px 6px #16244c24;overflow:hidden}
+body>.continuous .sheet-preview img{display:block;width:100%;height:100%;object-fit:fill}
+#app.stacked .studio{background:transparent}
+#app.stacked .paper{box-shadow:0 1px 6px #16244c24;outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent)}
+#app.stacked{position:relative;touch-action:none}
+#app.stacked .frozen-rails{position:absolute;pointer-events:none}
+#app.switching-page:has(.frozen-rails) .studio:not(.frozen-rails){visibility:hidden}

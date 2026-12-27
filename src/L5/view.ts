@@ -36,16 +36,21 @@ interface Options {
   moved?:(cam:Camera)=>void
   commit?:(s:Stroke)=>void
 }
+export function settingsContext(android:boolean,layers:readonly Patch[]=[]){
+  return {platform:android?'android':'windows',performance:'balanced',layers,
+    capabilities:{pen:true,barrel:false,backend:'worker-2d',leaseLimit:defaults['render.media.maxConcurrentAnimatedGifsInViewport'],
+      ipcBytes:defaults['runtime.limits.maxIpcBytes'],headerBytes:HEADER_BYTES,workers:defaults['runtime.limits.maxWorkers']}} as const
+}
 export async function mount(doc:Document,host:Window,options:Options={}){
   const now=()=>host.performance.now(),size=options.size??{width:DEFAULT_WIDTH,height:DEFAULT_HEIGHT}
   const android=options.android??/Android/.test(host.navigator.userAgent)
-  const context={platform:android?'android':'windows',performance:'balanced',layers:options.config??[],
-    capabilities:{pen:true,barrel:false,backend:'worker-2d',leaseLimit:defaults['render.media.maxConcurrentAnimatedGifsInViewport'],
-      ipcBytes:defaults['runtime.limits.maxIpcBytes'],headerBytes:HEADER_BYTES,workers:defaults['runtime.limits.maxWorkers']}} as const
+  const context=settingsContext(android,options.config)
   const snapshot=new ConfigResolver(now).resolve(context,ONE)
   const v=snapshot.effective,services=options.application??application(host,v,now),{scope,close}=services.view(),signal=scope.signal
   const app=doc.getElementById('app')!,tpl=doc.querySelector<HTMLTemplateElement>('#canvas')!
+  const frozen=app.querySelector('.frozen-rails')
   app.replaceChildren(tpl.content.cloneNode(true))
+  if(frozen)app.append(frozen)
   const root=app.querySelector<HTMLElement>('.studio')!,paper=root.querySelector<HTMLElement>('.paper')!
   scope.own(()=>{
     const focus=doc.activeElement
@@ -89,9 +94,11 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     const label=root.querySelector<HTMLElement>('[data-scale=reset]')!
     paper.style.width=width+'px';paper.style.height=height+'px'
     let changed=true,visible:Box={left:ZERO,top:ZERO,right:width,bottom:height}
+    const viewport:{constrain?:()=>void}={}
     const move=()=>{changed=true}
     const drawView=()=>{
       changed=false
+      viewport.constrain?.()
       paper.style.transform='translate3d('+cam.x+'px,'+cam.y+'px,0) scale('+cam.zoom+')'
       options.moved?.(cam)
       const a=cam.doc({x:ZERO,y:ZERO}),b=cam.doc(screen)
@@ -227,7 +234,7 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       options.sample?.(time,tick,state,elapsed)
     }
     services.frames.listen(scope,render)
-    return {adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
+    return {viewport,adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
       metrics:()=>({commits,edits,undos,revision,leases:surfaces.leases,frames:surfaces.frames,peak:ledger.peak,
         queue:ink.depth+Number(tiling)+Number(redraw)+Number(eraser.busy),resources:scope.count,closed:signal.aborted})}
   }catch(e){close();throw e}

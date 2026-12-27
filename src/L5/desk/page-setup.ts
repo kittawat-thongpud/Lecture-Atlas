@@ -35,7 +35,7 @@ export function pageSettings(p:Page,form:Form,save:()=>Promise<void>){
   control('anchor').disabled=fit==='stretch'||fit==='repeat'
   each(Array.from(el.querySelectorAll<HTMLButtonElement>('button[data-tone]')),b=>b.ariaPressed=String(color.value===b.dataset.tone))
  }
- each(Array.from(el.querySelectorAll<HTMLButtonElement>('button[data-tone]')),b=>b.onclick=()=>{color.value=b.dataset.tone!;refresh()})
+ each(Array.from(el.querySelectorAll<HTMLButtonElement>('button[data-tone]')),b=>b.onclick=()=>{color.value=b.dataset.tone!;color.dataset.chosen='true';refresh()})
  control('image').onchange=()=>{
   if(uri)URL.revokeObjectURL(uri)
   const file=control('image').files?.[ZERO]

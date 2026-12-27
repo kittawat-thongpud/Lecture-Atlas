@@ -35,7 +35,7 @@ export function textbar(o:Item,v:Studio,lib:Shelf,fresh:boolean){
  }
  strip.oninput=preview
  each(lib.s.wells??[],(tone,i)=>{
-  const b=control('',()=>{get('color').value=tone;preview()});b.ariaLabel='Ink '+(i+ONE);b.style.background=tone;b.className='well'
+  const b=control('',()=>{get('color').value=tone;get('color').dataset.chosen='true';preview()});b.ariaLabel='Ink '+(i+ONE);b.style.background=tone;b.className='well'
  })
  const size=dialog.getBoundingClientRect(),gap=cfg['ui.ux.spacingPx']
  const cx=fresh?innerWidth*HALF:(o.x+o.w*HALF)*v.cam.zoom+v.cam.x,cy=fresh?innerHeight*HALF:(o.y+o.h*HALF)*v.cam.zoom+v.cam.y

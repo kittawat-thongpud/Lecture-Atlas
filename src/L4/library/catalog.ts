@@ -34,10 +34,10 @@ export interface Entry {
  id:string;title:string;type:Kind;parent:string;tags:string[];date:number;modified:number;pages:Page[]
  wallpaper?:string;fav:boolean;trash:string;body:string;links:Link[];color:string;cover:string;edges:string[][];slides:string[]
 }
-export interface Tab {id:string;page:string;key:string;scroll:number}
+export interface Tab {id:string;page:string;key:string;scroll:number;continuous?:boolean}
 export interface Group {id:string;title:string;color:string;tabs:Tab[];last:string}
 export interface Catalog {
- remote?:{site:string;records:Record<string,{rev:number;hash:string}>};wells?:string[];inkSlot?:number;language?:string;flowWidth?:number
+ remote?:{site:string;records:Record<string,{rev:number;hash:string}>};wells?:string[];recentColors?:string[];inkSlot?:number;language?:string;flowWidth?:number
  shortcuts?:Record<string,string>
  version:number;docs:Entry[];groups:Group[];group:string;mode:Mode;hist:string[];recentGroups:string[];closed:(Tab&{g:string})[]
  folder:string;theme:string;accent:string;layout:string;trail:(Tab&{g:string})[];paper:Pick<Page,'paper'|'w'|'h'|'rule'>
@@ -50,6 +50,7 @@ export function entry(type:Kind,title:string,parent=''):Entry{
 export const makeGroup=(title:string,color:string):Group=>({id:uuid(),title,color,tabs:[],last:''})
 export const tab=(d:Entry,p=d.pages[ZERO]!.id):Tab=>({id:d.id,page:p,key:uuid(),scroll:ZERO})
 export const shelfKey='desk-v1'
+export const defaultAccent='#315fd6'
 export class Shelf {
  saved? :()=>void
  clipboardId=''
@@ -60,7 +61,7 @@ export class Shelf {
   const db=await Workspace.open(indexedDB,'local',cfg,clock,crypto.subtle)
   const saved=await db.read<Catalog>('projections',shelfKey)
   if(saved)return new Shelf(db,saved)
-  const accent='#315fd6',g=makeGroup('Study',accent)
+  const accent=defaultAccent,g=makeGroup('Study',accent)
   const d=entry('Canvas','My canvas')
   d.pages[ZERO]!.id='canvas'
   const old=await db.read<{rev:number}>('heads','canvas')
@@ -87,15 +88,18 @@ export class Shelf {
   this.g.last=d.id
   this.s.hist=this.recent(this.s.hist,d.id)
   this.s.recentGroups=this.recent(this.s.recentGroups,this.g.id)
-  this.s.mode='read'
+  this.s.mode=t.continuous?'long':'read'
  }
  closeTab(id:string,g=this.g,remember=true){
   const old=choose(g.tabs,t=>t.id===id)[ZERO]
   if(!old)return
   if(remember)this.s.closed=[{...old,g:g.id},...this.s.closed].slice(ZERO,cfg['runtime.limits.maxHistoryOps'])
   g.tabs=choose(g.tabs,t=>t!==old)
-  if(g.last===id)g.last=g.tabs.at(-ONE)?.id??''
-  if(g===this.g&&!g.last&&['read','pages','long'].includes(this.s.mode))this.s.mode='overview'
+  if(g.last===id){
+   const next=g.tabs.at(-ONE)
+   g.last=next?.id??''
+   if(g===this.g&&['read','pages','long'].includes(this.s.mode))this.s.mode=next?(next.continuous?'long':'read'):'overview'
+  }
  }
  parents(d:Entry){
   const a:Entry[]=[],seen=new Set([d.id]),max=cfg['runtime.limits.maxRecursionDepth'],budget=validationSlice(clock)

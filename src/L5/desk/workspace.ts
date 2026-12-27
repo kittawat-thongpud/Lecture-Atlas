@@ -4,15 +4,17 @@ import {demand} from '../../L1/storage/db.js'
 import {wakeDeadline} from '../../L1/scheduler.js'
 import {native} from '../native.js'
 import type {Ports} from './ports.js'
+import {colorPicker,rememberColor} from './palette.js'
 import {Editor} from './editor.js'
 import {Imports} from './imports.js'
 import {protect} from './checkpoint.js'
 import {Pairing} from './pairing.js'
 import {backup} from './archive.js'
 import {$,E,I,kind} from './icons.js'
-import {LibraryView,frame,theme,show,modal,assets,cover,field,input,select,button,cmd,item,list,notice,glyph} from './ui.js'
+import {LibraryView,frame,show,modal,assets,cover,field,input,select,button,cmd,item,list,notice,glyph} from './ui.js'
 
-import {listenDevices,bindingPanel,readBindings} from './bindings.js'
+import {listenDevices} from './bindings.js'
+import {userSettings} from './settings.js'
 export async function workspace(ports:Ports){
  listenDevices()
  const setup=native(window,clock)
@@ -40,7 +42,22 @@ export async function workspace(ports:Ports){
  function form(title:string,body:string,caption:string,fn:()=>Promise<void>){
   show(title,body,caption);apply=fn
  }
- const editor=new Editor(lib,setup,ports,form,rename,warn,tell)
+ const editor=new Editor(lib,setup,ports,form,rename,warn,tell,async task=>{if(!locked)await execute(task)})
+ document.addEventListener('applied-color',e=>{
+  if(!(e.target instanceof HTMLDialogElement)||!e.target.matches('.plugin-settings'))return
+  rememberColor(lib,(e as CustomEvent<string>).detail)
+  void lib.save().catch(warn)
+ })
+ document.addEventListener('click',e=>{
+  const target=e.target
+  if(!(target instanceof HTMLInputElement)||target.type!=='color'||target.disabled||!target.closest('#panel,.plugin-settings'))return
+  e.preventDefault()
+  const title=target.getAttribute('aria-label')||target.closest('label')?.textContent?.trim()||'Choose color'
+  colorPicker(lib,editor.view,title,target.value,tone=>{
+   target.value=tone;target.dataset.chosen='true'
+   target.dispatchEvent(new Event('input',{bubbles:true}));target.dispatchEvent(new Event('change',{bubbles:true}))
+  })
+ })
  const pair=new Pairing(lib,form,draw,tell)
  const imports=new Imports(lib,ports,warn,async()=>{await draw()})
  async function draw(){
@@ -49,8 +66,7 @@ export async function workspace(ports:Ports){
   frame(lib)
   drawInlineName()
   $('main').replaceChildren();$('main').scrollTop=ZERO
-  const ink=s.mode==='read'&&!!lib.active&&!['Note','HTML'].includes(lib.current().d.type)
-  desk.classList.toggle('flowing',s.mode==='long')
+  const ink=(s.mode==='read'||s.mode==='long')&&!!lib.active&&!['Note','HTML'].includes(lib.current().d.type)
   desk.classList.toggle('drawing',ink);$('app').hidden=!ink
   if(s.mode==='read'||s.mode==='long'){
    if(!lib.active||!lib.doc(lib.active.id)){s.mode='library';ui.draw();return}
@@ -110,7 +126,7 @@ export async function workspace(ports:Ports){
     }
     d.title=name;d.tags=Array.from(new Set(choose(field('tags').split(/\s*,\s*/),v=>!!v.trim())))
     await lib.save(files);frame(lib)
-    if(s.mode==='read'){editor.rename();if(lib.inline)drawInlineName()}
+    if(s.mode==='read'||s.mode==='long'){editor.rename();if(lib.inline)drawInlineName()}
     else await draw()
    })
  }
@@ -134,17 +150,28 @@ export async function workspace(ports:Ports){
   if(a==='go'&&id==='pages')return editor.action('pages','',change)
   if(a==='dismiss'){panel.close();return}
   if(a==='retry'){panel.close();await editor.flush();await lib.save();tell('Saved');return}
-  if(a==='submit'&&apply){const fn=apply;apply=undefined;try{await fn()}catch(e){apply=fn;throw e}if(!apply)panel.close();return}
+  if(a==='submit'&&apply){
+   const fn=apply;apply=undefined
+   const changed=Array.from(panel.querySelectorAll<HTMLInputElement>('input[type=color][data-chosen]'))
+   try{await fn()}catch(e){apply=fn;throw e}
+   if(!apply)panel.close()
+   if(changed.length){
+    each(changed,c=>rememberColor(lib,c.value))
+    await lib.save()
+   }
+   return
+  }
   if(a==='pick'||a==='inspect'||a==='batch'||a==='returnGrid'||a==='loadFiles'){await imports.action(a,id);return}
   panel.close();apply=undefined
   if(desk.classList.contains('drawer'))drawer(false)
   if(lib.inline&&(a==='exitCard'||a==='back'||a==='go'&&id==='library'))return change(()=>{lib.inline=undefined;s.mode='read'})
-  if((lib.inline&&['jump','open'].includes(a))||(a==='jump'&&s.mode!=='read'))return change(()=>{const [key,page]=id.split('|'),doc=lib.doc(key!);demand(doc&&!doc.trash,'Unavailable reference');lib.inline=undefined;lib.openTab(doc,page)})
+  if((lib.inline&&['jump','open'].includes(a))||(a==='jump'&&s.mode!=='read'&&s.mode!=='long'))return change(()=>{const [key,page]=id.split('|'),doc=lib.doc(key!);demand(doc&&!doc.trash,'Unavailable reference');lib.inline=undefined;lib.openTab(doc,page)})
   if(a==='inline'){
    const [key,p]=id.split('|'),doc=lib.doc(key!)
    demand(doc&&!doc.trash&&doc.type!=='Board','Source unavailable')
    return change(()=>{lib.inline={...tab(doc,lib.pageOf(doc,p).id),key:'inline-'+doc.id};s.mode='read'})
   }
+  if(a==='go'&&(id==='long'||id==='read')&&editor.hasPaper())return editor.layout(id==='long')
   switch(a){
    case 'go':case 'browse':case 'parent':return change(()=>{
     s.mode=a==='go'?id as Mode:'library'
@@ -165,7 +192,7 @@ export async function workspace(ports:Ports){
     s.closed=choose(s.closed,o=>o!==t)
     if(lib.group(t.g))s.group=t.g
     else tell('Original group deleted. Opened in '+lib.g.title)
-    lib.openTab(owner,t.page);Object.assign(lib.active!,t)
+    lib.openTab(owner,t.page);Object.assign(lib.active!,t);s.mode=t.continuous?'long':'read'
    })
    case 'group':case 'resume':return change(()=>{
     s.group=id
@@ -192,9 +219,7 @@ export async function workspace(ports:Ports){
     await lib.purge(id);await draw()
    });return
    case 'recover':return change(()=>lib.trash(d,true))
-   case 'settings':form('Settings',select('Theme','theme',['system','light','dark'],s.theme)+input('Accent',s.accent,'accent','color')+'<p>Open a canvas for drawing, performance and plugin settings.</p>'+bindingPanel(lib),'Apply',async()=>{
-    s.shortcuts=readBindings();s.theme=field('theme');s.accent=field('accent');theme(lib);await lib.save()
-   });return
+   case 'settings':case 'configure':return userSettings(lib,editor,form)
    case 'import':await change(()=>{s.mode='library'});imports.openPicker();return
    case 'sync':case 'collaborate':
     if(s.mode!=='library')await change(()=>{s.mode='library'})
@@ -208,7 +233,7 @@ export async function workspace(ports:Ports){
   }
  }
  function drawer(show?:boolean){
-  if(matchMedia('(max-width:900px)').matches||desk.classList.contains('drawing')||desk.classList.contains('flowing')){
+  if(matchMedia('(max-width:900px)').matches||desk.classList.contains('drawing')){
    const open=show??!desk.classList.contains('drawer')
    desk.classList.toggle('drawer',open);desk.querySelector<HTMLElement>('.work')!.inert=open;$('app').inert=open
   }else desk.classList.toggle('fold',show===undefined?!desk.classList.contains('fold'):!show)
@@ -235,9 +260,9 @@ export async function workspace(ports:Ports){
  }
  const back=()=>{
   if(desk.classList.contains('drawer'))drawer(false)
-  else if(lib.inline&&s.mode==='read')dispatch('exitCard')
-  else if(s.mode==='read'&&s.trail.length)dispatch('back')
-  else if(s.mode==='pages'||s.mode==='long')dispatch('go','read')
+  else if(lib.inline&&(s.mode==='read'||s.mode==='long'))dispatch('exitCard')
+  else if((s.mode==='read'||s.mode==='long')&&s.trail.length)dispatch('back')
+  else if(s.mode==='pages')dispatch('go','read')
   else if(s.mode==='library'&&s.folder)dispatch('parent',lib.doc(s.folder)?.parent)
   else dispatch('go','library')
  }

@@ -16,6 +16,7 @@ export class Tools {
   guide:((p:{x:number;y:number})=>{x:number;y:number})|undefined
   route:ToolRoute|undefined
   selected:Instrument
+  private readonly chooseTool:(tool:Instrument)=>void
   private readonly refresh:()=>void
   private readonly feedback:HTMLElement
   private until:number=ZERO
@@ -110,6 +111,7 @@ export class Tools {
       visit(list,validationSlice(now),item=>item.ariaPressed=String(item===b))
       refresh()
     }
+    this.chooseTool=tool=>visit(list,validationSlice(now),b=>{if(instrument(b)===tool)choose(b)})
     visit(list,g,b=>{
       if(instrument(b)===this.selected)choose(b)
       b.setAttribute('aria-haspopup','dialog')
@@ -140,6 +142,14 @@ export class Tools {
         visit(Array.from(palette.children),validationSlice(now),item=>item.ariaPressed=String(item===b))
       },{signal})
     })
+  }
+  // Carry overrides only. Untouched tools keep the destination page's defaults.
+  snapshot(){
+    return {selected:this.selected,erase:this.eraseMode,widths:new Map(this.widths),alpha:new Map(this.alpha)}
+  }
+  restore(state:ReturnType<Tools['snapshot']>){
+    this.widths=state.widths;this.alpha=state.alpha;this.eraseMode=state.erase
+    this.chooseTool(state.selected);this.dismissSize()
   }
   dismissSize(){
     if(!this.until)return

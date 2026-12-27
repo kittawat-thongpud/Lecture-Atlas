@@ -15,7 +15,7 @@ export class PluginSettings {
     return ()=>{settings.cancel();this.changes.delete(settings.id);this.providers.delete(settings.id)}
   }
   refresh=()=>{}
-  install(doc:Document,main:HTMLDialogElement,studio:()=>Studio,now:Clock,host:()=>Switches){
+  install(doc:Document,main:HTMLDialogElement,studio:()=>Studio,now:Clock,host:()=>Switches,simple=false){
     const create=<T extends keyof HTMLElementTagNameMap>(kind:T,text='')=>{
       const el=doc.createElement(kind);el.textContent=text;return el
     }
@@ -31,6 +31,10 @@ export class PluginSettings {
     inspect.onclick=()=>studio().services.inspector.open(doc,inspect)
     const toggle=create('button')
     body.append(title,inspect,provider,toggle,category,scope,region,output,close);panel.append(body)
+    if(simple){
+      title.textContent='Extensions';panel.ariaLabel='Extensions'
+      inspect.hidden=scope.hidden=category.hidden=true
+    }
     doc.body.append(panel)
     const add=(target:HTMLSelectElement,text:string,id=text)=>{
       const o=create('option',text);o.value=id;target.add(o)
@@ -51,7 +55,7 @@ export class PluginSettings {
         if(host().enabled(app.id))host().disable(app.id)
         else await host().enable(app.id)
         output.value=host().enabled(app.id)?'Enabled':'Disabled'
-      }catch{output.value='Could not enable. Check the runtime inspector.'}
+      }catch{output.value=simple?'Could not start this extension.':'Could not enable. Check the runtime inspector.'}
       finally{toggle.disabled=false;this.refresh()}
     }
     const render=()=>{
@@ -59,8 +63,9 @@ export class PluginSettings {
       const app=current(),level=scope.value as ScopeName
       const model=app?.active??Segment.budgets(studio().snapshot.effective,[],now)
       region.replaceChildren()
+      if(simple&&!app)return
       visit(model.settings,validationSlice(now),d=>{
-        if(d.category!==category.value)return
+        if(!simple&&d.category!==category.value||simple&&!d.label)return
         const info=model.details.get(d.key)!
         const label=create('label',d.label??d.key)
         const field=d.type==='enum'?create('select'):create('input')
@@ -75,7 +80,9 @@ export class PluginSettings {
         field.disabled=!editable||!!stop
         const summary=create('small','Requested '+info.requested+' · Effective '+info.effective+' '+d.unit+' · From '+info.originScope+
           ' · '+(info.constraint??'No constraint')+' · '+info.jitterImpact+' · '+(info.hotReloadable?'Next tick':'Drain first'))
-        label.append(field,summary);region.append(label)
+        label.append(field)
+        if(!simple)label.append(summary)
+        region.append(label)
         const apply=(value?:SettingValue)=>{
           if(!app||stop||!editable)return
           const next:LocalPatch[]=[]
@@ -85,19 +92,20 @@ export class PluginSettings {
             })
             if(name===level&&value!==undefined)next[next.length]={key:d.key,scope:level,value}
           })
-          try{app.propose(next)}catch{output.value='Check value and scope';return}
+          try{app.propose(next)}catch{output.value=simple?'Check the selected value.':'Check value and scope';return}
           const view=studio()
-          output.value='Pending · waiting for a safe tick'
+          output.value=simple?'Applying…':'Pending · waiting for a safe tick'
           stop=view.services.frames.listen(view.scope,()=>{
             if(app.tick(view.active()||!!view.writer?.outstanding||!!view.metrics().queue)){
               stop?.();stop=undefined;this.changes.set(app.id,next)
               output.value='Applied';panel.dispatchEvent(new Event('published'))
+              if(simple&&d.type==='color'&&typeof value==='string')panel.dispatchEvent(new CustomEvent('applied-color',{detail:value,bubbles:true}))
             }
           })
         }
         field.onchange=()=>apply(field instanceof HTMLInputElement?
           field.type==='checkbox'?field.checked:field.type==='number'?field.valueAsNumber:field.value:field.value)
-        if(editable){const reset=create('button','Reset to inherited');reset.onclick=()=>apply();region.append(reset)}
+        if(editable&&!simple){const reset=create('button','Reset to inherited');reset.onclick=()=>apply();region.append(reset)}
       })
     }
     const categories=()=>{
@@ -108,10 +116,11 @@ export class PluginSettings {
       render()
     }
     launch.onclick=()=>{
-      panel.style.cssText=main.style.cssText
+      panel.style.cssText=simple?studio().root.style.cssText:main.style.cssText
       provider.replaceChildren()
       visit(Array.from(this.providers.values()),validationSlice(now),x=>add(provider,x.name,x.id))
-      add(provider,'Core ceilings','');provider.value='';categories();panel.showModal()
+      if(!simple){add(provider,'Core ceilings','');provider.value=''}
+      categories();panel.showModal()
     }
     panel.addEventListener('published',render)
     provider.onchange=categories;category.onchange=scope.onchange=render
@@ -122,5 +131,6 @@ export class PluginSettings {
       visit(Array.from(this.providers.values()),validationSlice(now),x=>x.cancel())
       output.value='';launch.focus()
     }
+    return ()=>launch.click()
   }
 }
