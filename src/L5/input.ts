@@ -155,6 +155,7 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
       touch(e,true);return
     }
     if(down){
+      tools.dismissSize()
       if(e.button!==ZERO)return
       const modal=root.ownerDocument.querySelector('dialog:modal')
       if(device==='pen'){penSeen=true;root.ownerDocument.documentElement.dataset.stylus='seen'}

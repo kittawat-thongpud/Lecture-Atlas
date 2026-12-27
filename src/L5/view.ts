@@ -207,6 +207,7 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     let previous=now()
     const render=(tick:number)=>{
       const time=now(),dt=time-previous;previous=time
+      tools.tick(time)
       if(cam.step(time)||changed)drawView()
       present()
       const down=active(),elapsed=hot;hot=ZERO

@@ -40,7 +40,7 @@
 .reader-header{position:absolute;top:var(--gap);right:var(--gap)}
 .element-handle{position:absolute;border:2px solid var(--ink);background:var(--sheet);width:var(--target);height:var(--target);padding:0;left:0;top:0;will-change:transform;border-radius:50%;touch-action:none}
 @media(max-width:700px){
- .studio .dock{flex-wrap:wrap;justify-content:center;gap:0;max-width:calc(100% - 2 * var(--gap));width:max-content}
+ .studio .dock .tool-strip{flex-wrap:wrap;justify-content:center;gap:0}
  .studio .dock .wells,.studio .dock[data-layout=compact] .wells{flex:1 0 100%;max-width:100%;justify-content:center;gap:0;padding:0;border-left:0;border-top:1px solid color-mix(in srgb,var(--ink) 12%,transparent)}
 }
 @media(max-width:560px){.studio header{width:calc(100% - var(--gap) * 2)}.studio header strong{flex:auto}.studio header .emblem{display:none}}

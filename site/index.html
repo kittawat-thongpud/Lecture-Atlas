@@ -52,18 +52,19 @@
     <button aria-label="Undo" data-action="undo"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10q6 0 6 6v2"/></svg></button>
     <button aria-label="Redo" data-action="redo"><svg viewBox="0 0 24 24"><path d="m15 5 5 5-5 5M20 10H10q-6 0-6 6v2"/></svg></button>
   </header>
-  <div class="dock rail" role="toolbar" aria-label="Drawing tools">
+  <div class="dock">
+   <div class="tool-strip rail" role="toolbar" aria-label="Drawing tools">
     <button aria-label="Pen" data-tool="pen" aria-pressed="true"><svg viewBox="0 0 32 32"><path fill="#997ce8" d="m6 20 15-16q3-3 6 0t0 6L11 26z"/><path d="m6 20-3 9 8-3M16 9l6 6M19 11l6-6"/></svg></button>
     <button aria-label="Pencil" data-tool="pencil" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#ffc45e" d="m6 20 15-16q3-3 6 0t0 6L11 26z"/><path d="m6 20-3 9 8-3M19 6l7 6M8 23 21 9M4 26l2 2"/></svg></button>
     <button aria-label="Fountain pen" data-tool="fountain" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#6799ee" d="M11 12 21 2q4-2 7 2t1 6L19 20z"/><path d="m12 13-6 3-3 13 13-3 3-6M3 29l8-8M16 8l8 8"/><circle cx="12" cy="20" r="1.5"/></svg></button>
     <button aria-label="Brush" data-tool="brush" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#d27399" d="M11 17Q24 0 28 3t-12 18z"/><path fill="#ce8155" d="M11 17C3 17 8 25 2 28q14 1 14-7z"/><path d="m15 12 6 5"/></svg></button>
     <button aria-label="Highlighter" data-tool="marker" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#ffdb4f" d="M8 16 20 3l9 9-13 12zM8 16l-1 5 4 4 5-1"/><path d="m7 21-4 5 7 1 1-2M15 9l8 8"/></svg></button>
     <button aria-label="Eraser" data-tool="erase" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#ef99b9" d="m3 18 14-15 12 11-13 14H12z"/><path d="m8 13 12 11M12 28h17"/></svg></button>
-    <button class="tip-size" aria-haspopup="dialog" aria-label="Tool settings">
-      <span class="tip-sample"></span><span class="tip-caption"><span class="tip-kind"></span> <span class="tip-value"></span></span>
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
-    </button>
     <div class="wells" role="group" aria-label="Colors"></div>
+   </div>
+   <output class="tip-feedback" aria-live="off">
+     <span class="tip-sample"></span><span class="tip-kind"></span><strong class="tip-value"></strong>
+   </output>
   </div>
   <div class="zoom rail"><button aria-label="Zoom out" data-scale="out">−</button><button aria-label="Reset zoom" data-scale="reset">100%</button><button aria-label="Zoom in" data-scale="in">+</button></div>
   <dialog class="tool-config" aria-labelledby="tool-name"><form method="dialog" novalidate>

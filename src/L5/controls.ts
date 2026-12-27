@@ -17,6 +17,9 @@ export class Tools {
   route:ToolRoute|undefined
   selected:Instrument
   private readonly refresh:()=>void
+  private readonly feedback:HTMLElement
+  private until:number=ZERO
+  private readonly showSize:()=>void
   color:string
   eraseMode:Values['tools.eraser.mode']
   private alpha=new Map<string,number>()
@@ -43,9 +46,13 @@ export class Tools {
     const width=dialog.querySelector<HTMLInputElement>('[name=width]')!
     const number=dialog.querySelector<HTMLInputElement>('#tool-number')!
     const opacity=dialog.querySelector<HTMLInputElement>('[name=opacity]')!
-    const picker=dock.querySelector<HTMLButtonElement>('.tip-size')!
-    const value=picker.querySelector<HTMLElement>('.tip-value')!
-    const caption=picker.querySelector<HTMLElement>('.tip-kind')!
+    const feedback=this.feedback=dock.querySelector<HTMLElement>('.tip-feedback')!
+    const value=feedback.querySelector<HTMLElement>('.tip-value')!
+    const caption=feedback.querySelector<HTMLElement>('.tip-kind')!
+    this.showSize=()=>{
+      this.until=now()+v['ui.ux.brushReadoutMs']
+      feedback.classList.add('visible')
+    }
     const sample=dialog.querySelector<HTMLElement>('.tip-preview')!
     const list=Array.from(dock.querySelectorAll<HTMLButtonElement>('[data-tool]'))
     const modeButtons=Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-erase]'))
@@ -62,13 +69,12 @@ export class Tools {
       const title=current.ariaLabel??'Tool'
       const kind=erase?'Diameter':'Width'
       const label=erase?this.eraseMode:''
-      picker.classList.toggle('erasing',erase)
-      picker.title=title+' settings · '+kind+' '+size+(erase?' · '+label:'')
-      picker.setAttribute('aria-description',picker.title)
-      caption.textContent=erase?label:kind
+      current.setAttribute('aria-description',kind+' '+size+(erase?' · '+label:'')+'. Tap again for settings.')
+      feedback.classList.toggle('erasing',erase)
+      caption.textContent=erase?label:title
       value.textContent=size
-      picker.style.setProperty('--tip-width',size+'px')
-      picker.style.setProperty('--tone',this.color)
+      feedback.style.setProperty('--tip-width',size+'px')
+      feedback.style.setProperty('--tone',this.color)
       dialog.querySelector('h2')!.textContent=title
       dialog.querySelector('label')!.textContent=kind
       number.value=width.value=size
@@ -90,11 +96,12 @@ export class Tools {
       visit([width,number],validationSlice(now),field=>{
         field.min=String(min);field.max=String(max);field.step=String(step)
       })
+      this.dismissSize()
       refresh();dialog.showModal()
     }
     opacity.min=String(ONE);opacity.max=String(PCT)
     opacity.oninput=()=>{this.alpha.set(this.selected,opacity.valueAsNumber/PCT);refresh()}
-    picker.onclick=open
+    dialog.addEventListener('close',this.showSize,{signal})
     visit(modeButtons,g,b=>b.onclick=()=>{
       this.eraseMode=b.dataset.erase as Values['tools.eraser.mode'];refresh()
     })
@@ -109,7 +116,7 @@ export class Tools {
       b.addEventListener('click',()=>{
         if(this.route)this.route.deselect()
         else if(b===current){open();return}
-        choose(b)
+        choose(b);this.showSize()
       },{signal})
     })
     width.oninput=()=>this.resize(width.valueAsNumber)
@@ -134,6 +141,12 @@ export class Tools {
       },{signal})
     })
   }
+  dismissSize(){
+    if(!this.until)return
+    this.until=ZERO
+    this.feedback.classList.remove('visible')
+  }
+  tick(time:number){if(this.until&&time>=this.until)this.dismissSize()}
   get size(){return this.widths.get(this.selected)??this.v[widthKey(this.selected)]}
   // The dial is calibrated at the displayed 100%. Store the converted width
   // with the stroke so replay on another screen uses the original geometry.
@@ -154,7 +167,7 @@ export class Tools {
   }
   nudge(direction:number){
     this.resize(this.size+direction*defs[widthKey(this.selected)].step!)
-    return String(this.size)
+    this.showSize()
   }
   style(seed:number){
     const tool=this.selected==='erase'?'ball':this.selected

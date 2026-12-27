@@ -40,7 +40,7 @@ export function listenDevices(){
   if(!['Shift','Control','Alt','Meta'].includes(e.key))e.target.value=e.key==='Escape'?'':chord(e)
  },true)
 }
-export function bindEditor(lib:Shelf,v:Studio,run:(cmd:string)=>void,notify:(msg:string)=>void){
+export function bindEditor(lib:Shelf,v:Studio,run:(cmd:string)=>void){
  const {signal}=v.scope,pen:Record<string,string>=defaults(),keyMap=Object.entries(keys()),saved=lib.s.shortcuts
  let lastPen='pen'
  const enabled=()=>!v.active()&&!document.querySelector('dialog:modal,input:focus,textarea:focus,select:focus,[contenteditable]:focus')&&!document.hidden
@@ -54,7 +54,7 @@ export function bindEditor(lib:Shelf,v:Studio,run:(cmd:string)=>void,notify:(msg
    const index=buttons.indexOf(choose(buttons,b=>b.ariaPressed==='true')[ZERO]!)
    buttons[(index+ONE)%buttons.length]?.click()
   }else if(cmd==='Pen'){if(now!=='pen'||v.tools.route)tool('pen')}
-  else if(cmd==='Increase width'||cmd==='Decrease width')notify('Width  '+v.tools.nudge(cmd==='Increase width'?ONE:-ONE))
+  else if(cmd==='Increase width'||cmd==='Decrease width')v.tools.nudge(cmd==='Increase width'?ONE:-ONE)
   else if(cmd==='Select')run('select')
   else if(cmd==='Next page'||cmd==='Previous page')run(cmd==='Next page'?'next':'prev')
   else if(['Undo','Redo','Delete'].includes(cmd))run(cmd.toLowerCase())

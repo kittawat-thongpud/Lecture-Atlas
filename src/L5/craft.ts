@@ -29,10 +29,10 @@ export function cover(doc:Document,title:string,date:string,source:string|undefi
 export function orderTools(dock:HTMLElement,order:string[],now:Clock){
   const slots=new Map<string,HTMLElement>()
   visit(Array.from(dock.querySelectorAll<HTMLElement>('[data-tool]')),validationSlice(now),t=>slots.set(t.dataset.tool!,t))
-  const wells=dock.querySelector('.tip-size')??dock.querySelector('.wells')
+  const strip=dock.querySelector('.tool-strip')??dock,wells=strip.querySelector('.wells')
   if(order.length===slots.size&&new Set(order).size===slots.size){
     visit(order,validationSlice(now),id=>{if(!slots.has(id))throw Error('Unknown tool')})
-    visit(order,validationSlice(now),id=>dock.insertBefore(slots.get(id)!,wells))
+    visit(order,validationSlice(now),id=>strip.insertBefore(slots.get(id)!,wells))
   }
   return Array.from(slots.keys())
 }

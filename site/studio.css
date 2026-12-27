@@ -26,10 +26,11 @@ header{top:var(--gap);left:var(--gap)}
 .emblem{background:var(--accent);color:white}
 header strong{padding-inline:var(--gap);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 header svg{width:calc(var(--target)*.48)}
-.dock{top:calc(4*var(--gap) + var(--target));left:50%;transform:translateX(-50%);will-change:transform}
+.dock{position:absolute;width:max-content;max-width:calc(100% - 2*var(--gap));top:calc(4*var(--gap) + var(--target));left:50%;transform:translateX(-50%);will-change:transform}
 .dock[data-layout=left]{left:var(--gap);transform:none}
 .dock[data-layout=right]{right:var(--gap);left:auto;transform:none}
-.dock[data-layout=compact]{gap:0}
+.studio .dock .tool-strip{position:relative;max-width:100%}
+.dock[data-layout=compact] .tool-strip{gap:0}
 .dock[data-layout=compact] .wells{max-width:var(--target);overflow:auto;padding:0;border:0}
 .dock button::before{content:"";position:absolute;inset:0;border-radius:inherit;background:color-mix(in srgb,var(--accent) 17%,transparent);opacity:0;will-change:opacity;transition:opacity var(--duration)}
 .dock button[aria-pressed=true]::before{opacity:1}
@@ -38,14 +39,17 @@ header svg{width:calc(var(--target)*.48)}
 .wells{display:flex;border-left:1px solid color-mix(in srgb,var(--ink) 16%,transparent);padding-left:var(--gap)}
 .wells span{height:calc(var(--target)*var(--fill));aspect-ratio:1;border-radius:100%;background:var(--tone);box-shadow:inset 0 1px 4px #10092135;position:relative}
 .wells [aria-pressed=true] span{outline:2px solid var(--tone);outline-offset:2px}
-.dock .tip-size{display:flex;justify-content:center;gap:.45em;padding:0 .5em;inline-size:10.5em;
-  background:color-mix(in srgb,var(--accent) 9%,var(--sheet));font-weight:600;font-size:.9em;font-variant-numeric:tabular-nums}
-.dock .tip-size svg{width:1em;opacity:.74}
+.tip-feedback{pointer-events:none;position:absolute;top:calc(100% + var(--gap));left:50%;transform:translate(-50%,-.25em);opacity:0;
+  display:flex;align-items:center;gap:.45em;padding:.38em .85em;border-radius:2em;
+  color:var(--ink);background:var(--sheet);border:1px solid color-mix(in srgb,var(--ink) 12%,transparent);
+  box-shadow:0 2px 10px #1614341a;white-space:nowrap;font-size:.86em;font-variant-numeric:tabular-nums;
+  transition:opacity var(--duration),transform var(--duration)}
+.tip-feedback.visible{opacity:1;transform:translate(-50%,0)}
+@media(prefers-reduced-motion:reduce){.tip-feedback{transition:none}}
 .tip-sample{display:grid;place-items:center;width:1.2em}
 .tip-sample::before{content:"";width:clamp(.3em,var(--tip-width),1.2em);aspect-ratio:1;border-radius:50%;background:var(--tone);box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 22%,transparent)}
 .erasing .tip-sample::before{background:var(--sheet);outline:1.5px solid var(--ink)}
-.tip-caption{white-space:nowrap;text-transform:capitalize}
-.tip-kind{font-size:.94em;font-weight:500;opacity:.78}
+.tip-kind{font-weight:500;opacity:.78;text-transform:capitalize}
 .studio .tool-config{width:min(23rem,94vw);padding:calc(var(--gap)*2);max-height:92dvh;overscroll-behavior:contain;font-variant-numeric:tabular-nums}
 .tool-config [hidden]{display:none}
 .tool-config .tool-title,.tool-config .tool-row{display:flex;align-items:center;justify-content:space-between;gap:var(--gap);font-weight:600}
@@ -61,13 +65,6 @@ header svg{width:calc(var(--target)*.48)}
 .tool-config .erase-modes button{min-width:0;padding-inline:.25em;background:none;color:var(--ink);border-radius:var(--gap);font-size:.94em}
 .tool-config .erase-modes [aria-pressed=true]{box-shadow:0 1px 5px #17192c25;background:var(--sheet);font-weight:650}
 .tool-config .erase-options p{margin:.6em 0 .2em;font-size:.9em;opacity:.8;min-height:2.8em}
-@media(max-width:520px){
-  .dock .tip-size{flex:1 1 5em;max-width:9em;padding:0 .25em;gap:.25em}
-  .tip-caption{display:grid;line-height:1.2}
-  .tip-kind{font-size:.8em}
-  .dock .tip-size svg{display:none}
-}
-@media(max-width:410px){.dock .tip-sample{display:none}}
 .zoom{bottom:var(--gap);left:var(--gap)}
 .zoom button:not([data-scale=reset]){font-size:1.5em;color:var(--accent)}
 dialog{padding:calc(var(--gap)*3);width:min(22rem,95%);overflow:auto}

@@ -103,7 +103,7 @@ export class Objects{
    if(a==='undo'||a==='redo')void this.history(a==='undo').catch(this.fail)
    else if(a==='next'||a==='prev')document.querySelector<HTMLButtonElement>('.pageBar [data-do='+a+']')?.click()
    else if(a!=='delete'||this.sel.selected())act(a)
-  },this.tell)
+  })
   document.addEventListener('keydown',e=>{
    if(document.querySelector('dialog:modal')||e.isComposing||(e.target as HTMLElement)?.closest?.('input,textarea,[contenteditable]'))return
    const key=e.key.toLowerCase()
