@@ -1,0 +1,2549 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lecture-atlas:extensions:manifest:v1",
+  "title": "Lecture Atlas extension manifest or document metadata capability declaration",
+  "description": "Proposal only. A request never grants permissions. Digest covers immutable content excluding this metadata. Trust is externally verified.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/plugin"
+    },
+    {
+      "$ref": "#/$defs/html"
+    }
+  ],
+  "$defs": {
+    "plugin": {
+      "type": "object",
+      "properties": {
+        "manifestVersion": {
+          "const": 1
+        },
+        "protocolVersion": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$",
+          "maxLength": 96
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96,
+          "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$",
+          "maxLength": 96
+        },
+        "coreApiVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$",
+          "maxLength": 96
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "kind": {
+          "const": "plugin"
+        },
+        "execution": {
+          "enum": [
+            "trusted-bundle",
+            "metered-worker"
+          ]
+        },
+        "entry": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*$",
+          "maxLength": 96
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "storage.self.read",
+              "storage.self.write",
+              "doc.active.readMeta",
+              "doc.active.readSelection",
+              "doc.active.emitCommand",
+              "stickers.read",
+              "stickers.write",
+              "ui.slot.mount",
+              "ui.hud.notify",
+              "ui.commandPalette.register",
+              "events.subscribe:theme.changed",
+              "events.subscribe:doc.committed",
+              "events.subscribe:selection.changed",
+              "events.subscribe:tool.intent",
+              "events.subscribe:timer.elapsed",
+              "overlay.ephemeral.draw",
+              "compute.worker.submit",
+              "export.contribute",
+              "tools.register",
+              "triggers.register",
+              "commands.register",
+              "scene.objects.register",
+              "board.cardTypes.register",
+              "library.collections.register",
+              "import.contribute",
+              "scheduler.deadline",
+              "ai.external.invoke",
+              "connectors.external.invoke",
+              "network.egress"
+            ]
+          },
+          "maxItems": 29,
+          "uniqueItems": true
+        },
+        "budgetRequests": {
+          "type": "object",
+          "properties": {
+            "hookTimeoutMs": {
+              "type": "integer",
+              "minimum": 4,
+              "maximum": 500,
+              "multipleOf": 1
+            },
+            "maxCpuSliceMs": {
+              "type": "number",
+              "minimum": 0.125,
+              "maximum": 2,
+              "multipleOf": 0.125
+            },
+            "maxGuestInstructions": {
+              "type": "integer",
+              "minimum": 128,
+              "maximum": 65536,
+              "multipleOf": 128
+            },
+            "maxMemoryBytes": {
+              "type": "integer",
+              "minimum": 1048576,
+              "maximum": 67108864,
+              "multipleOf": 1048576
+            },
+            "maxAllocBytesPerTick": {
+              "type": "integer",
+              "minimum": 4096,
+              "maximum": 1048576,
+              "multipleOf": 4096
+            },
+            "maxPendingJobs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16,
+              "multipleOf": 1
+            },
+            "maxOverlayPrimitives": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024,
+              "multipleOf": 1
+            },
+            "maxOverlayBytes": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 262144,
+              "multipleOf": 1024
+            },
+            "maxDomNodesInSlot": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256,
+              "multipleOf": 1
+            },
+            "maxIntentHz": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60,
+              "multipleOf": 1
+            },
+            "maxLeaseMs": {
+              "type": "integer",
+              "minimum": 10000,
+              "maximum": 3600000,
+              "multipleOf": 1000
+            },
+            "maxIpcBytes": {
+              "type": "integer",
+              "minimum": 4096,
+              "maximum": 1048576,
+              "multipleOf": 1024
+            },
+            "maxCallsPerSecond": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 240,
+              "multipleOf": 1
+            },
+            "maxConcurrentCalls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32,
+              "multipleOf": 1
+            },
+            "maxAssetTransferBytes": {
+              "type": "integer",
+              "minimum": 65536,
+              "maximum": 16777216,
+              "multipleOf": 65536
+            },
+            "maxStickerPixels": {
+              "type": "integer",
+              "minimum": 4096,
+              "maximum": 4194304,
+              "multipleOf": 4096
+            },
+            "maxPayloadDepth": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16,
+              "multipleOf": 1
+            },
+            "maxPayloadNodes": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 4096,
+              "multipleOf": 16
+            },
+            "maxFieldBytes": {
+              "type": "integer",
+              "minimum": 128,
+              "maximum": 16384,
+              "multipleOf": 128
+            },
+            "portTimeoutMs": {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 10000,
+              "multipleOf": 50
+            },
+            "maxStagingMs": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 120000,
+              "multipleOf": 1000
+            },
+            "maxPluginKvBytes": {
+              "type": "integer",
+              "minimum": 4096,
+              "maximum": 4194304,
+              "multipleOf": 4096
+            },
+            "maxPluginKeys": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096,
+              "multipleOf": 1
+            },
+            "maxPluginDocBytes": {
+              "type": "integer",
+              "minimum": 4096,
+              "maximum": 8388608,
+              "multipleOf": 4096
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/setting"
+          },
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "contributions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contribution"
+          },
+          "maxItems": 32,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "manifestVersion",
+        "protocolVersion",
+        "id",
+        "displayName",
+        "version",
+        "coreApiVersion",
+        "digest",
+        "kind",
+        "execution",
+        "entry",
+        "capabilities",
+        "budgetRequests",
+        "settings",
+        "contributions"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "contributions": {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "tool"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "tools.register"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "contributions": {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "slot"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "ui.slot.mount"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "contributions": {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "scene.objects.register"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "contributions": {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "command"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "commands.register"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "contributions": {
+                "contains": {
+                  "properties": {
+                    "kind": {
+                      "const": "trigger"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "triggers.register"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "events.subscribe:selection.changed"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "doc.active.readSelection"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "events.subscribe:timer.elapsed"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "scheduler.deadline"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "events.subscribe:tool.intent"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "capabilities": {
+                "contains": {
+                  "const": "tools.register"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "html": {
+      "type": "object",
+      "properties": {
+        "manifestVersion": {
+          "const": 1
+        },
+        "protocolVersion": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$",
+          "maxLength": 96
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96,
+          "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$",
+          "maxLength": 96
+        },
+        "coreApiVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$",
+          "maxLength": 96
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "maxLength": 64
+        },
+        "kind": {
+          "const": "html-widget"
+        },
+        "execution": {
+          "const": "opaque-frame"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "storage.self.read",
+              "storage.self.write",
+              "stickers.read",
+              "stickers.write",
+              "events.subscribe:theme.changed",
+              "ui.hud.notify"
+            ]
+          },
+          "maxItems": 6,
+          "uniqueItems": true
+        },
+        "widgetType": {
+          "enum": [
+            "flashcards",
+            "physics",
+            "timer"
+          ]
+        }
+      },
+      "required": [
+        "manifestVersion",
+        "protocolVersion",
+        "id",
+        "displayName",
+        "version",
+        "coreApiVersion",
+        "digest",
+        "kind",
+        "execution",
+        "capabilities",
+        "widgetType"
+      ],
+      "additionalProperties": false
+    },
+    "setting": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "category": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "unit": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "inheritableScopes": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "SystemDefaults",
+                  "PlatformProfile",
+                  "PerformancePreset",
+                  "UserGlobal",
+                  "Workspace/Folder",
+                  "Document/Board",
+                  "Tool/LocalRuntimeOverride"
+                ]
+              },
+              "maxItems": 7,
+              "uniqueItems": true,
+              "contains": {
+                "const": "SystemDefaults"
+              }
+            },
+            "hotReloadable": {
+              "type": "boolean"
+            },
+            "jitterImpact": {
+              "enum": [
+                "direct-hot-path",
+                "indirect",
+                "ui-only"
+              ]
+            },
+            "type": {
+              "const": "integer"
+            },
+            "default": {
+              "type": "integer"
+            },
+            "min": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer"
+            },
+            "step": {
+              "type": "integer",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "key",
+            "category",
+            "label",
+            "unit",
+            "description",
+            "rationale",
+            "inheritableScopes",
+            "hotReloadable",
+            "jitterImpact",
+            "type",
+            "default",
+            "min",
+            "max",
+            "step"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "category": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "unit": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "inheritableScopes": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "SystemDefaults",
+                  "PlatformProfile",
+                  "PerformancePreset",
+                  "UserGlobal",
+                  "Workspace/Folder",
+                  "Document/Board",
+                  "Tool/LocalRuntimeOverride"
+                ]
+              },
+              "maxItems": 7,
+              "uniqueItems": true,
+              "contains": {
+                "const": "SystemDefaults"
+              }
+            },
+            "hotReloadable": {
+              "type": "boolean"
+            },
+            "jitterImpact": {
+              "enum": [
+                "direct-hot-path",
+                "indirect",
+                "ui-only"
+              ]
+            },
+            "type": {
+              "const": "number"
+            },
+            "default": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            },
+            "step": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "key",
+            "category",
+            "label",
+            "unit",
+            "description",
+            "rationale",
+            "inheritableScopes",
+            "hotReloadable",
+            "jitterImpact",
+            "type",
+            "default",
+            "min",
+            "max",
+            "step"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "category": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "unit": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "inheritableScopes": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "SystemDefaults",
+                  "PlatformProfile",
+                  "PerformancePreset",
+                  "UserGlobal",
+                  "Workspace/Folder",
+                  "Document/Board",
+                  "Tool/LocalRuntimeOverride"
+                ]
+              },
+              "maxItems": 7,
+              "uniqueItems": true,
+              "contains": {
+                "const": "SystemDefaults"
+              }
+            },
+            "hotReloadable": {
+              "type": "boolean"
+            },
+            "jitterImpact": {
+              "enum": [
+                "direct-hot-path",
+                "indirect",
+                "ui-only"
+              ]
+            },
+            "type": {
+              "const": "boolean"
+            },
+            "default": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "category",
+            "label",
+            "unit",
+            "description",
+            "rationale",
+            "inheritableScopes",
+            "hotReloadable",
+            "jitterImpact",
+            "type",
+            "default"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "category": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "unit": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "inheritableScopes": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "SystemDefaults",
+                  "PlatformProfile",
+                  "PerformancePreset",
+                  "UserGlobal",
+                  "Workspace/Folder",
+                  "Document/Board",
+                  "Tool/LocalRuntimeOverride"
+                ]
+              },
+              "maxItems": 7,
+              "uniqueItems": true,
+              "contains": {
+                "const": "SystemDefaults"
+              }
+            },
+            "hotReloadable": {
+              "type": "boolean"
+            },
+            "jitterImpact": {
+              "enum": [
+                "direct-hot-path",
+                "indirect",
+                "ui-only"
+              ]
+            },
+            "type": {
+              "const": "enum"
+            },
+            "default": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][A-Za-z0-9]*$",
+                "maxLength": 96
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "key",
+            "category",
+            "label",
+            "unit",
+            "description",
+            "rationale",
+            "inheritableScopes",
+            "hotReloadable",
+            "jitterImpact",
+            "type",
+            "default",
+            "options"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "category": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "unit": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            },
+            "inheritableScopes": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "SystemDefaults",
+                  "PlatformProfile",
+                  "PerformancePreset",
+                  "UserGlobal",
+                  "Workspace/Folder",
+                  "Document/Board",
+                  "Tool/LocalRuntimeOverride"
+                ]
+              },
+              "maxItems": 7,
+              "uniqueItems": true,
+              "contains": {
+                "const": "SystemDefaults"
+              }
+            },
+            "hotReloadable": {
+              "type": "boolean"
+            },
+            "jitterImpact": {
+              "enum": [
+                "direct-hot-path",
+                "indirect",
+                "ui-only"
+              ]
+            },
+            "type": {
+              "const": "color"
+            },
+            "default": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "minLength": 7,
+              "maxLength": 7
+            }
+          },
+          "required": [
+            "key",
+            "category",
+            "label",
+            "unit",
+            "description",
+            "rationale",
+            "inheritableScopes",
+            "hotReloadable",
+            "jitterImpact",
+            "type",
+            "default"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "contribution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "slot"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "zone": {
+              "enum": [
+                "toolbar.primary",
+                "toolbar.secondary",
+                "selection.pill",
+                "sidebar.panel",
+                "inspector.section",
+                "floating.hud",
+                "overlay.presentation",
+                "commandPalette.item",
+                "settings.pluginPage",
+                "contextMenu.item"
+              ]
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "zone",
+            "label"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "tool"
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "kernel": {
+              "enum": [
+                "stroke",
+                "mask",
+                "constraint",
+                "path",
+                "magnifier",
+                "annotation"
+              ]
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "kernel",
+            "label"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "object",
+                "command",
+                "trigger"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$",
+              "maxLength": 96
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96,
+              "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "label"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "manifestVersion": 1,
+      "protocolVersion": 1,
+      "kind": "plugin",
+      "id": "atlas.plugin.laser-pointer",
+      "displayName": "Laser Pointer",
+      "version": "1.0.0",
+      "coreApiVersion": "1.0.0",
+      "digest": "17c917c917c917c917c917c917c917c917c917c917c917c917c917c917c917c9",
+      "execution": "trusted-bundle",
+      "entry": "laser",
+      "capabilities": [
+        "tools.register",
+        "ui.slot.mount",
+        "overlay.ephemeral.draw"
+      ],
+      "budgetRequests": {
+        "maxOverlayPrimitives": 64,
+        "maxOverlayBytes": 16384,
+        "maxCpuSliceMs": 0.5
+      },
+      "settings": [
+        {
+          "key": "trailLifetimeMs",
+          "category": "presentation",
+          "label": "Trail lifetime",
+          "unit": "ms",
+          "type": "integer",
+          "min": 100,
+          "max": 2000,
+          "step": 50,
+          "default": 500,
+          "inheritableScopes": [
+            "SystemDefaults",
+            "PlatformProfile",
+            "PerformancePreset",
+            "UserGlobal",
+            "Workspace/Folder",
+            "Document/Board",
+            "Tool/LocalRuntimeOverride"
+          ],
+          "hotReloadable": true,
+          "jitterImpact": "direct-hot-path",
+          "rationale": "Limit laser fade",
+          "description": "Fade the trail after pen lift"
+        },
+        {
+          "key": "color",
+          "label": "Laser color",
+          "unit": "sRGB",
+          "description": "Color of the temporary trail",
+          "rationale": "Match the presentation background",
+          "category": "presentation",
+          "inheritableScopes": [
+            "SystemDefaults",
+            "PlatformProfile",
+            "PerformancePreset",
+            "UserGlobal",
+            "Workspace/Folder",
+            "Document/Board",
+            "Tool/LocalRuntimeOverride"
+          ],
+          "type": "color",
+          "default": "#EA394C",
+          "hotReloadable": true,
+          "jitterImpact": "ui-only"
+        }
+      ],
+      "contributions": [
+        {
+          "kind": "tool",
+          "id": "laser",
+          "kernel": "path",
+          "label": "Laser pointer"
+        },
+        {
+          "kind": "slot",
+          "id": "laserButton",
+          "zone": "toolbar.secondary",
+          "label": "Laser pointer"
+        }
+      ]
+    },
+    {
+      "manifestVersion": 1,
+      "protocolVersion": 1,
+      "kind": "html-widget",
+      "id": "atlas.widget.forces",
+      "displayName": "Forces flashcards",
+      "version": "1.0.0",
+      "coreApiVersion": "1.0.0",
+      "digest": "4b824b824b824b824b824b824b824b824b824b824b824b824b824b824b824b82",
+      "execution": "opaque-frame",
+      "widgetType": "flashcards",
+      "capabilities": [
+        "stickers.read",
+        "storage.self.write",
+        "events.subscribe:theme.changed"
+      ]
+    }
+  ],
+  "x-atlas-registry": [
+    {
+      "key": "maxInstalledPlugins",
+      "category": "host",
+      "type": "integer",
+      "default": 32,
+      "min": 1,
+      "max": 128,
+      "step": 1,
+      "unit": "packages",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound catalog scanning",
+      "onExceeded": "Refuse new installs",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxActivePlugins",
+      "category": "host",
+      "type": "integer",
+      "default": 4,
+      "min": 0,
+      "max": 16,
+      "step": 1,
+      "unit": "principals",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Reserve Core capacity",
+      "onExceeded": "Keep inactive",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxSandboxedWorkers",
+      "category": "host",
+      "type": "integer",
+      "default": 2,
+      "min": 0,
+      "max": 8,
+      "step": 1,
+      "unit": "workers",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Protect storage reservation",
+      "onExceeded": "Queue or deny",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxHtmlRpcSessions",
+      "category": "host",
+      "type": "integer",
+      "default": 2,
+      "min": 0,
+      "max": 8,
+      "step": 1,
+      "unit": "sessions",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Limit frame pressure",
+      "onExceeded": "Show poster",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxUiSlotsPerZone",
+      "category": "host",
+      "type": "integer",
+      "default": 6,
+      "min": 0,
+      "max": 16,
+      "step": 1,
+      "unit": "slots",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "ui-only",
+      "rationale": "Limit toolbar crowding",
+      "onExceeded": "Demote or decline",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxEventSubscribersPerTopic",
+      "category": "host",
+      "type": "integer",
+      "default": 12,
+      "min": 1,
+      "max": 64,
+      "step": 1,
+      "unit": "subscriptions",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Limit fan-out",
+      "onExceeded": "Reject excess",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPluginEventHops",
+      "category": "host",
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 16,
+      "step": 1,
+      "unit": "hops",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Break causation cycles",
+      "onExceeded": "Stop chain and log",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxManifestBytes",
+      "category": "host",
+      "type": "integer",
+      "default": 32768,
+      "min": 4096,
+      "max": 262144,
+      "step": 1024,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound Cold parsing",
+      "onExceeded": "Reject package",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxDescriptors",
+      "category": "host",
+      "type": "integer",
+      "default": 32,
+      "min": 1,
+      "max": 128,
+      "step": 1,
+      "unit": "records",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound registration cost",
+      "onExceeded": "Reject manifest",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxEmbeddedDepth",
+      "category": "host",
+      "type": "integer",
+      "default": 2,
+      "min": 0,
+      "max": 6,
+      "step": 1,
+      "unit": "levels",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Avoid nested view cascades",
+      "onExceeded": "Use fallback",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPluginPoolBytes",
+      "category": "host",
+      "type": "integer",
+      "default": 67108864,
+      "min": 8388608,
+      "max": 268435456,
+      "step": 1048576,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound aggregate live memory",
+      "onExceeded": "Evict idle leases then deny",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPluginWorkMs",
+      "category": "host",
+      "type": "number",
+      "default": 1,
+      "min": 0.25,
+      "max": 2,
+      "step": 0.25,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Reserve Warm per tick",
+      "onExceeded": "Yield all guests",
+      "origin": "proposed"
+    },
+    {
+      "key": "hookTimeoutMs",
+      "category": "runtime",
+      "type": "integer",
+      "default": 40,
+      "min": 4,
+      "max": 500,
+      "step": 1,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Detect hung hooks",
+      "onExceeded": "Fence and terminate sandbox",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxCpuSliceMs",
+      "category": "runtime",
+      "type": "number",
+      "default": 0.5,
+      "min": 0.125,
+      "max": 2,
+      "step": 0.125,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Limit guest execution per tick",
+      "onExceeded": "Yield or charge strike",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxGuestInstructions",
+      "category": "runtime",
+      "type": "integer",
+      "default": 4096,
+      "min": 128,
+      "max": 65536,
+      "step": 128,
+      "unit": "instructions",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound interpreter work",
+      "onExceeded": "Suspend at cursor",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxMemoryBytes",
+      "category": "runtime",
+      "type": "integer",
+      "default": 16777216,
+      "min": 1048576,
+      "max": 67108864,
+      "step": 1048576,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound working set",
+      "onExceeded": "Deny allocation",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxAllocBytesPerTick",
+      "category": "runtime",
+      "type": "integer",
+      "default": 65536,
+      "min": 4096,
+      "max": 1048576,
+      "step": 4096,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Reduce GC bursts",
+      "onExceeded": "Defer allocation",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPendingJobs",
+      "category": "runtime",
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 16,
+      "step": 1,
+      "unit": "jobs",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Bound submission backlog",
+      "onExceeded": "Reject enqueue",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxOverlayPrimitives",
+      "category": "runtime",
+      "type": "integer",
+      "default": 96,
+      "min": 1,
+      "max": 1024,
+      "step": 1,
+      "unit": "primitives",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board",
+        "Tool/LocalRuntimeOverride"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "direct-hot-path",
+      "rationale": "Bound recorded draw work",
+      "onExceeded": "Keep last good buffer",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxOverlayBytes",
+      "category": "runtime",
+      "type": "integer",
+      "default": 32768,
+      "min": 1024,
+      "max": 262144,
+      "step": 1024,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board",
+        "Tool/LocalRuntimeOverride"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "direct-hot-path",
+      "rationale": "Bound resident geometry",
+      "onExceeded": "Decline reserve",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxDomNodesInSlot",
+      "category": "runtime",
+      "type": "integer",
+      "default": 48,
+      "min": 1,
+      "max": 256,
+      "step": 1,
+      "unit": "nodes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "ui-only",
+      "rationale": "Bound layout cost",
+      "onExceeded": "Virtualize or reject",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxIntentHz",
+      "category": "runtime",
+      "type": "integer",
+      "default": 15,
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "unit": "Hz",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board",
+        "Tool/LocalRuntimeOverride"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Keep IPC off raw samples",
+      "onExceeded": "Coalesce latest",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxLeaseMs",
+      "category": "runtime",
+      "type": "integer",
+      "default": 300000,
+      "min": 10000,
+      "max": 3600000,
+      "step": 1000,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Bound stale authority",
+      "onExceeded": "Revoke and recheck grants",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxIpcBytes",
+      "category": "gateway",
+      "type": "integer",
+      "default": 65536,
+      "min": 4096,
+      "max": 1048576,
+      "step": 1024,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound frame copy",
+      "onExceeded": "Reject frame",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxCallsPerSecond",
+      "category": "gateway",
+      "type": "integer",
+      "default": 30,
+      "min": 1,
+      "max": 240,
+      "step": 1,
+      "unit": "calls/s",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Limit storms",
+      "onExceeded": "Return RATE_LIMITED",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxConcurrentCalls",
+      "category": "gateway",
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 32,
+      "step": 1,
+      "unit": "calls",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Bound pending replies",
+      "onExceeded": "Deny admission",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxAssetTransferBytes",
+      "category": "gateway",
+      "type": "integer",
+      "default": 4194304,
+      "min": 65536,
+      "max": 16777216,
+      "step": 65536,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Cap staged image",
+      "onExceeded": "Abort upload",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxStickersPerCollection",
+      "category": "gateway",
+      "type": "integer",
+      "default": 256,
+      "min": 1,
+      "max": 4096,
+      "step": 1,
+      "unit": "assets",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Limit enumeration",
+      "onExceeded": "Decline new link",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxStickerPixels",
+      "category": "gateway",
+      "type": "integer",
+      "default": 1048576,
+      "min": 4096,
+      "max": 4194304,
+      "step": 4096,
+      "unit": "pixels",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound decoded area",
+      "onExceeded": "Reject before decode",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxStickerStoreBytes",
+      "category": "gateway",
+      "type": "integer",
+      "default": 67108864,
+      "min": 1048576,
+      "max": 536870912,
+      "step": 1048576,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound shared physical store",
+      "onExceeded": "Offer purge review",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPayloadDepth",
+      "category": "gateway",
+      "type": "integer",
+      "default": 8,
+      "min": 1,
+      "max": 16,
+      "step": 1,
+      "unit": "levels",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Block recursion attacks",
+      "onExceeded": "Reject frame",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPayloadNodes",
+      "category": "gateway",
+      "type": "integer",
+      "default": 512,
+      "min": 16,
+      "max": 4096,
+      "step": 16,
+      "unit": "nodes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound validation work",
+      "onExceeded": "Reject frame",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxFieldBytes",
+      "category": "gateway",
+      "type": "integer",
+      "default": 4096,
+      "min": 128,
+      "max": 16384,
+      "step": 128,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound text fields",
+      "onExceeded": "Reject field",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxIdentifierBytes",
+      "category": "gateway",
+      "type": "integer",
+      "default": 96,
+      "min": 32,
+      "max": 128,
+      "step": 1,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound canonical symbols",
+      "onExceeded": "Reject ID",
+      "origin": "proposed"
+    },
+    {
+      "key": "portTimeoutMs",
+      "category": "gateway",
+      "type": "integer",
+      "default": 1500,
+      "min": 50,
+      "max": 10000,
+      "step": 50,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Bound in-flight wait",
+      "onExceeded": "Cancel and reconcile",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxStagingMs",
+      "category": "gateway",
+      "type": "integer",
+      "default": 30000,
+      "min": 1000,
+      "max": 120000,
+      "step": 1000,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Limit abandoned uploads",
+      "onExceeded": "Unpin staged chunks",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPluginKvBytes",
+      "category": "storage",
+      "type": "integer",
+      "default": 262144,
+      "min": 4096,
+      "max": 4194304,
+      "step": 4096,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound all preferences",
+      "onExceeded": "Fail CAS",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPluginKeys",
+      "category": "storage",
+      "type": "integer",
+      "default": 256,
+      "min": 1,
+      "max": 4096,
+      "step": 1,
+      "unit": "keys",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Limit namespace size",
+      "onExceeded": "Reject create",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPluginDocBytes",
+      "category": "storage",
+      "type": "integer",
+      "default": 1048576,
+      "min": 4096,
+      "max": 8388608,
+      "step": 4096,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound extension per document",
+      "onExceeded": "Rollback edit",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxPluginTotalBytes",
+      "category": "storage",
+      "type": "integer",
+      "default": 16777216,
+      "min": 1048576,
+      "max": 134217728,
+      "step": 1048576,
+      "unit": "bytes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Cap principal disk footprint",
+      "onExceeded": "Rollback and notify",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxMigrationSteps",
+      "category": "storage",
+      "type": "integer",
+      "default": 8,
+      "min": 1,
+      "max": 64,
+      "step": 1,
+      "unit": "steps",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound upgrade chain",
+      "onExceeded": "Open read-only",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxRecoveryOps",
+      "category": "storage",
+      "type": "integer",
+      "default": 2048,
+      "min": 16,
+      "max": 8192,
+      "step": 16,
+      "unit": "ops",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound extension replay",
+      "onExceeded": "Stop with recovery cursor",
+      "origin": "proposed"
+    },
+    {
+      "key": "softOverrunThreshold",
+      "category": "breaker",
+      "type": "number",
+      "default": 0.8,
+      "min": 0.5,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ratio",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Warn before exhaustion",
+      "onExceeded": "Throttle source",
+      "origin": "proposed"
+    },
+    {
+      "key": "hardOverrunStrikes",
+      "category": "breaker",
+      "type": "integer",
+      "default": 3,
+      "min": 1,
+      "max": 16,
+      "step": 1,
+      "unit": "strikes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Stop repeated overruns",
+      "onExceeded": "Suspend source",
+      "origin": "proposed"
+    },
+    {
+      "key": "errorStrikes",
+      "category": "breaker",
+      "type": "integer",
+      "default": 3,
+      "min": 1,
+      "max": 16,
+      "step": 1,
+      "unit": "strikes",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Detect crash loops",
+      "onExceeded": "Quarantine",
+      "origin": "proposed"
+    },
+    {
+      "key": "strikeWindowMs",
+      "category": "breaker",
+      "type": "integer",
+      "default": 10000,
+      "min": 1000,
+      "max": 60000,
+      "step": 1000,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Bound fault history",
+      "onExceeded": "Expire old strikes",
+      "origin": "proposed"
+    },
+    {
+      "key": "throttleCooldownMs",
+      "category": "breaker",
+      "type": "integer",
+      "default": 2000,
+      "min": 250,
+      "max": 30000,
+      "step": 250,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Prevent oscillation",
+      "onExceeded": "Probe lower load",
+      "origin": "proposed"
+    },
+    {
+      "key": "quarantineCooldownMs",
+      "category": "breaker",
+      "type": "integer",
+      "default": 60000,
+      "min": 5000,
+      "max": 3600000,
+      "step": 1000,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Avoid instant reentry",
+      "onExceeded": "Permit manual review",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxAutoRestarts",
+      "category": "breaker",
+      "type": "integer",
+      "default": 1,
+      "min": 0,
+      "max": 3,
+      "step": 1,
+      "unit": "restarts",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound crash retries",
+      "onExceeded": "Require manual review",
+      "origin": "proposed"
+    },
+    {
+      "key": "throttleRatio",
+      "category": "breaker",
+      "type": "number",
+      "default": 0.5,
+      "min": 0.1,
+      "max": 0.9,
+      "step": 0.1,
+      "unit": "ratio",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "indirect",
+      "rationale": "Reduce discretionary work",
+      "onExceeded": "Shed nonessential work",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxTraceRecords",
+      "category": "breaker",
+      "type": "integer",
+      "default": 8192,
+      "min": 256,
+      "max": 65536,
+      "step": 256,
+      "unit": "records",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound attribution memory",
+      "onExceeded": "Overwrite and flag loss",
+      "origin": "proposed"
+    },
+    {
+      "key": "hudRefreshHz",
+      "category": "breaker",
+      "type": "integer",
+      "default": 4,
+      "min": 1,
+      "max": 15,
+      "step": 1,
+      "unit": "Hz",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "ui-only",
+      "rationale": "Separate inspector updates",
+      "onExceeded": "Skip refresh",
+      "origin": "proposed"
+    },
+    {
+      "key": "pairedRuns",
+      "category": "certification",
+      "type": "integer",
+      "default": 3,
+      "min": 1,
+      "max": 9,
+      "step": 1,
+      "unit": "pairs",
+      "inheritableScopes": [
+        "SystemDefaults"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Capture run variance",
+      "onExceeded": "Invalidate unmatched pairs",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxJitterDeltaMs",
+      "category": "certification",
+      "type": "number",
+      "default": 0.25,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound added p95 jitter",
+      "onExceeded": "Fail certification",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxTailDeltaMs",
+      "category": "certification",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound added p99 jitter",
+      "onExceeded": "Fail certification",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxSubmitDeltaMs",
+      "category": "certification",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Bound added p95 submit",
+      "onExceeded": "Fail certification",
+      "origin": "proposed"
+    },
+    {
+      "key": "maxAckDeltaMs",
+      "category": "certification",
+      "type": "integer",
+      "default": 5,
+      "min": 0,
+      "max": 20,
+      "step": 1,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults"
+      ],
+      "hotReloadable": false,
+      "jitterImpact": "indirect",
+      "rationale": "Protect p95 persistence",
+      "onExceeded": "Fail certification",
+      "origin": "proposed"
+    },
+    {
+      "key": "trailLifetimeMs",
+      "category": "examples",
+      "type": "integer",
+      "default": 500,
+      "min": 100,
+      "max": 2000,
+      "step": 50,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board",
+        "Tool/LocalRuntimeOverride"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "direct-hot-path",
+      "rationale": "Limit laser fade",
+      "onExceeded": "Reject invalid duration",
+      "origin": "proposed"
+    },
+    {
+      "key": "sessionMinutes",
+      "category": "examples",
+      "type": "integer",
+      "default": 25,
+      "min": 1,
+      "max": 120,
+      "step": 1,
+      "unit": "min",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "ui-only",
+      "rationale": "Bound focus session",
+      "onExceeded": "Reject invalid duration",
+      "origin": "proposed"
+    },
+    {
+      "key": "redoTapMs",
+      "category": "examples",
+      "type": "integer",
+      "default": 250,
+      "min": 100,
+      "max": 500,
+      "step": 10,
+      "unit": "ms",
+      "inheritableScopes": [
+        "SystemDefaults",
+        "PlatformProfile",
+        "PerformancePreset",
+        "UserGlobal",
+        "Workspace/Folder",
+        "Document/Board",
+        "Tool/LocalRuntimeOverride"
+      ],
+      "hotReloadable": true,
+      "jitterImpact": "direct-hot-path",
+      "rationale": "Bound gesture ambiguity",
+      "onExceeded": "Reject invalid interval",
+      "origin": "proposed"
+    }
+  ]
+}

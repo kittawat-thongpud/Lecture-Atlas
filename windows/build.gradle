@@ -1,0 +1,9 @@
+plugins { id 'org.jetbrains.kotlin.jvm' }
+kotlin { jvmToolchain(17) }
+tasks.jar {
+    archiveFileName = 'Launch.jar'
+    manifest { attributes 'Main-Class':'LaunchKt', 'Implementation-Version':rootProject.atlas.version }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from { configurations.runtimeClasspath.collect { zipTree(it) } }
+    exclude 'META-INF/*.SF','META-INF/*.RSA','META-INF/*.DSA'
+}

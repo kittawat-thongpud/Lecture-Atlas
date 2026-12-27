@@ -1,0 +1,6 @@
+{
+  "name": "@lecture-atlas/capability-protocol",
+  "private": true,
+  "type": "module",
+  "exports": "./index.mjs"
+}

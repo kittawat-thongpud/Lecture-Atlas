@@ -1,0 +1,6 @@
+{
+  "name": "@lecture-atlas/plugin-lint",
+  "private": true,
+  "type": "module",
+  "exports": "./index.mjs"
+}

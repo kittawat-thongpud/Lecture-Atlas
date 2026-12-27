@@ -1,0 +1,9 @@
+{
+  "informationalVersion": "1.2.0-dev.6",
+  "fileVersion": "1.2.0.70",
+  "identity": "LectureAtlas.Prometheus",
+  "profile": "LECTURE_ATLAS_PROMETHEUS_DATA_DIR",
+  "event": "LectureAtlas-Prometheus-",
+  "origin": "prometheus.lecture.local",
+  "manifestSha256": "5866bab48abedd62a3296b84d4d8da1dd1a8ddd1f8e481a599bb5ab665e2ecd7"
+}

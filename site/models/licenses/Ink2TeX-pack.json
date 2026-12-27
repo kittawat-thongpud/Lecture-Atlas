@@ -1,0 +1,25 @@
+{
+  "name": "handwriting_e10",
+  "tarball": "handwriting_e10_20260903_cf27b99.tar.gz",
+  "dir": "handwriting_e10_20260903_cf27b99",
+  "strategy": "transformer-woq-matmul (MatMulConstBOnly)",
+  "source": "ink2tex handwriting_e10_20260831_cf27b99",
+  "components": [
+    "inktex_encoder",
+    "inktex_decoder_step"
+  ],
+  "input": "online ink (x, y, t) \u2192 12-dim point features",
+  "output": "bare LaTeX, greedy decode, 258-token vocab (JSON key order = id)",
+  "files": [
+    "encoder.onnx",
+    "decoder_step.onnx",
+    "vocab.json"
+  ],
+  "files_mb": {
+    "encoder.onnx": 11.7,
+    "decoder_step.onnx": 10.8,
+    "vocab.json": 0.004
+  },
+  "onnx_mb": 22.5,
+  "total_mb": 22.5
+}

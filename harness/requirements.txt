@@ -1,0 +1,6 @@
+pillow==11.3.0
+reportlab==4.4.4
+fonttools==4.60.1
+brotli==1.1.0
+jsonschema==4.26.0
+pypdf==6.1.1

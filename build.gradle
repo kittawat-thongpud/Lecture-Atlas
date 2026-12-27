@@ -1,0 +1,10 @@
+plugins {
+    id 'com.android.application' version '8.13.2' apply false
+    id 'org.jetbrains.kotlin.jvm' version '2.3.20' apply false
+}
+def root = new groovy.json.JsonSlurper()
+ext.atlas = root.parse(file('atlas-release.json'))
+ext.host = root.parse(file('generated/android.json'))
+def digest = java.security.MessageDigest.getInstance('SHA-256').digest(file('atlas-release.json').bytes).encodeHex().toString()
+if (host.manifestSha256 != digest) throw new GradleException('Out-of-date release input')
+

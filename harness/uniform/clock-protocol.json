@@ -1,0 +1,21 @@
+{
+  "protocolId": "lecture-atlas/callbackProxy/fixed-240/v2",
+  "schemaVersion": 1,
+  "fixtureVersion": 1,
+  "fixtureProtocolVersion": 1,
+  "nominalHz": 240,
+  "toleranceHz": 1,
+  "clockUs": 5,
+  "calibrationSlots": 480,
+  "isolated": true,
+  "frameSource": "callbackProxy",
+  "method": "synthetic",
+  "hardware": "WAIVED_BY_USER / NOT_TESTED",
+  "extensions": {
+    "T5": [
+      "dirtyToDispatchMs",
+      "dispatchToAckMs",
+      "consecutiveDispatchGapMs"
+    ]
+  }
+}

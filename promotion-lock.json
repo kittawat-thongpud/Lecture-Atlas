@@ -1,0 +1,9 @@
+{
+  "PROMOTION_MODE": "CI_ONLY_WAIVED_HARDWARE",
+  "PROMOTION_LOCK": null,
+  "physical": "Physical Windows pen and Android tablet, optical latency, battery, thermal and vendor firmware — WAIVED_BY_USER / NOT_TESTED",
+  "priorHardwareExit": 2,
+  "through": "C13",
+  "stopBefore": "stable-promotion",
+  "remote": false
+}

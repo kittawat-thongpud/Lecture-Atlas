@@ -1,0 +1,19 @@
+plugins { id 'com.android.application' }
+android {
+    namespace = rootProject.host.applicationId
+    compileSdk 36
+    defaultConfig {
+        applicationId rootProject.host.applicationId
+        minSdk 27
+        targetSdk 36
+        versionCode rootProject.host.versionCode
+        versionName rootProject.host.versionName
+        buildConfigField "String", "ORIGIN", '"https://'+rootProject.atlas.identity.origin+'"'
+        buildConfigField "int", "PROTOCOL", rootProject.atlas.formats.host.toString()
+    }
+    buildFeatures { buildConfig = true }
+    sourceSets.main.assets.srcDirs = [rootProject.file('build/site')]
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+

@@ -1,0 +1,7 @@
+{
+  "versionName": "1.2.0-dev.6",
+  "versionCode": 70,
+  "applicationId": "com.lectureatlas.prometheus",
+  "authority": "com.lectureatlas.prometheus.clipboard",
+  "manifestSha256": "5866bab48abedd62a3296b84d4d8da1dd1a8ddd1f8e481a599bb5ab665e2ecd7"
+}

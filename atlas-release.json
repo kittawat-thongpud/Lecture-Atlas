@@ -1,0 +1,21 @@
+{
+  "product": "Lecture Atlas",
+  "codename": "Prometheus",
+  "version": "1.2.0-dev.6",
+  "buildSerial": 70,
+  "formats": {
+    "storage": 2,
+    "backup": 3,
+    "sync": 1,
+    "host": 1,
+    "config": 1,
+    "extensions": 1
+  },
+  "identity": {
+    "android": "com.lectureatlas.prometheus",
+    "windows": "LectureAtlas.Prometheus",
+    "windowsProfile": "LECTURE_ATLAS_PROMETHEUS_DATA_DIR",
+    "windowsEvent": "LectureAtlas-Prometheus-",
+    "origin": "prometheus.lecture.local"
+  }
+}

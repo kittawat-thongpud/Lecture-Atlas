@@ -1,0 +1,9 @@
+.lm-pdf,.lb-viewport{position:absolute;inset:0;background:var(--sheet,#efeaf5);overflow:hidden;touch-action:none}
+.lm-pdf canvas{transform:translateZ(0);position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.lm-pager{position:absolute;bottom:1rem;right:1rem;display:flex;gap:.625rem;align-items:center;padding:.25rem .625rem;border-radius:1rem;background:var(--sheet,#fff);box-shadow:0 4px 28px #23173e24}
+.lm-pager button,.lm-pager select{min-width:44px;min-height:44px;color:inherit;background:transparent;border:0}
+.lb-viewport{background-image:radial-gradient(#87789a66 1px,transparent 1px);background-size:1.25rem 1.25rem}
+.lb-stage{position:absolute;transform-origin:0 0;will-change:transform}
+.lb-card{contain:layout paint size;display:grid;grid-template-rows:auto minmax(0,1fr);gap:.375rem;padding:.75rem;position:absolute;border-radius:.875rem;background:var(--sheet,#fff);border:1px solid #8f84a640;box-shadow:0 5px 24px #2114341a;text-align:left;overflow:hidden}
+.lb-card img{width:100%;height:100%;object-fit:contain;border-radius:.5rem}
+.lb-viewport iframe{background:white;border:none;width:100%;height:100%;position:absolute;inset:0}

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lecture Atlas</title><link rel="stylesheet" href="/studio.css"><link rel="stylesheet" href="/documents.css"><link rel="stylesheet" href="/composer.css"><link rel="stylesheet" href="/craft.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/desk.css"></head>
+<body><main id="app" hidden></main><div id="desk"><div id="shade" data-do="side"></div><aside id="side"></aside><div class="work"><div class="strip" id="strip"></div><div id="main"></div></div><dialog id="panel" aria-labelledby="panelTitle"></dialog><output id="toast" hidden></output></div>
+<template id="settings"><dialog id="composer" aria-labelledby="composerTitle">
+ <div class="config-body">
+  <div class="config-bar"><h2 id="composerTitle">Settings</h2><button data-undo>Undo change</button><button data-close aria-label="Close settings">×</button></div>
+  <label class="config-scope">Source <select data-scope></select></label>
+  <div class="config-browser">
+   <div class="config-list">
+    <input type="search" placeholder="Search all settings" aria-label="Search all settings" autofocus>
+    <select data-category aria-label="Category"></select>
+    <div class="filters"><select data-source aria-label="Inheritance"><option>All</option><option>Inherited</option><option>Overridden</option></select>
+    <select data-impact aria-label="Jitter impact"><option value="">All impacts</option><option>direct-hot-path</option><option>indirect</option><option>ui-only</option></select></div>
+    <div data-list role="group" aria-label="Settings"></div>
+   </div>
+   <section class="config-card">
+    <button data-back>‹ All settings</button><h3 tabindex="-1"></h3><p data-id></p>
+    <dl></dl><form data-editor><label data-field></label>
+    <div class="config-actions"><button data-apply>Override here</button><button type="button" data-reset>Reset to inherited</button>
+    <button type="button" data-try>Try on sample</button></div></form>
+    <div data-preview hidden><svg viewBox="0 0 240 64"><path d="M12 40 Q62 2 120 32 T228 22"/></svg><output></output></div>
+   </section>
+  </div>
+  <div class="config-footer"><output role="status" aria-live="polite"></output>
+   <button data-cancel hidden>Cancel change</button><button data-retry hidden>Retry</button><button data-rebase hidden>Rebase</button>
+  </div>
+ </div>
+</dialog></template><template id="reader">
+<dialog class="reader" aria-label="Pages and elements">
+ <div><h2>Pages</h2><button data-end>Done</button></div>
+ <div><input data-title aria-label="Bookmark name" placeholder="Bookmark name"><button data-pin>Bookmark view</button></div>
+ <nav aria-label="Bookmarks"></nav>
+ <section aria-label="Outline"></section>
+ <div data-canvas>
+  <h3>Elements</h3>
+  <div><button data-element="Star" aria-label="Star"><svg viewBox="0 0 100 100"><polyline points="50,4 62,36 97,36 69,56 79,93 50,72 21,93 31,56 3,36 38,36 50,4"/></svg></button>
+  <button data-element="Check" aria-label="Check"><svg viewBox="0 0 100 100"><polyline points="10,48 39,79 92,19"/></svg></button>
+  <button data-keep>Save last stroke</button><button data-reuse>Use saved stroke</button></div>
+  <h3>Toolbar order</h3><div><select aria-label="Drawing tool"></select><button data-first>Move to start</button></div>
+  <label>Open PDF<input type="file" accept="application/pdf" aria-label="Open PDF"></label>
+ </div>
+ <button data-return>Return to canvas</button>
+ <output class="readout" role="status"></output>
+</dialog></template>
+<template id="canvas">
+<section class="studio" aria-label="Canvas">
+  <div class="lui-surface"><div class="paper"></div><div class="lui-ink" tabindex="0" role="application" aria-label="Drawing area"></div></div>
+  <header class="rail">
+    <span class="emblem"><svg viewBox="0 0 24 24"><path d="M3 18 10 4h4l7 14-9-5zM9 19h6"/></svg></span>
+    <strong>Untitled canvas</strong>
+    <button aria-label="Undo" data-action="undo"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10q6 0 6 6v2"/></svg></button>
+    <button aria-label="Redo" data-action="redo"><svg viewBox="0 0 24 24"><path d="m15 5 5 5-5 5M20 10H10q-6 0-6 6v2"/></svg></button>
+  </header>
+  <div class="dock rail" role="toolbar" aria-label="Drawing tools">
+    <button aria-label="Pen" data-tool="pen" aria-pressed="true"><svg viewBox="0 0 32 32"><path fill="#997ce8" d="m6 20 15-16q3-3 6 0t0 6L11 26z"/><path d="m6 20-3 9 8-3M16 9l6 6M19 11l6-6"/></svg></button>
+    <button aria-label="Pencil" data-tool="pencil" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#ffc45e" d="m6 20 15-16q3-3 6 0t0 6L11 26z"/><path d="m6 20-3 9 8-3M19 6l7 6M8 23 21 9M4 26l2 2"/></svg></button>
+    <button aria-label="Fountain pen" data-tool="fountain" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#6799ee" d="M11 12 21 2q4-2 7 2t1 6L19 20z"/><path d="m12 13-6 3-3 13 13-3 3-6M3 29l8-8M16 8l8 8"/><circle cx="12" cy="20" r="1.5"/></svg></button>
+    <button aria-label="Brush" data-tool="brush" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#d27399" d="M11 17Q24 0 28 3t-12 18z"/><path fill="#ce8155" d="M11 17C3 17 8 25 2 28q14 1 14-7z"/><path d="m15 12 6 5"/></svg></button>
+    <button aria-label="Highlighter" data-tool="marker" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#ffdb4f" d="M8 16 20 3l9 9-13 12zM8 16l-1 5 4 4 5-1"/><path d="m7 21-4 5 7 1 1-2M15 9l8 8"/></svg></button>
+    <button aria-label="Eraser" data-tool="erase" aria-pressed="false"><svg viewBox="0 0 32 32"><path fill="#ef99b9" d="m3 18 14-15 12 11-13 14H12z"/><path d="m8 13 12 11M12 28h17"/></svg></button>
+    <div class="wells" role="group" aria-label="Colors"></div>
+  </div>
+  <div class="zoom rail"><button aria-label="Zoom out" data-scale="out">−</button><button aria-label="Reset zoom" data-scale="reset">100%</button><button aria-label="Zoom in" data-scale="in">+</button></div>
+  <dialog aria-labelledby="tool-name"><form method="dialog"><h2 id="tool-name"></h2><label>Width<input type="range" name="width"></label><output></output><button>Done</button></form></dialog>
+</section>
+</template><script type="module" src="/start.mjs"></script></body></html>
