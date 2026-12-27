@@ -14,7 +14,7 @@ export type Job=
  | {kind:'selectionMask';ids:string[]}
  | {kind:'adjust';edit:Transform;refreshSelection?:boolean}
  | {kind:'region';box:Box}
- | {kind:'start';values:Values}
+ | {kind:'start';values:Values;restart?:boolean}
  // Ownership transfer of packed initial strokes. Do not retain these after send.
  | {kind:'seed';batch:Stroke[];replay?:boolean}
  | {kind:'append';stroke:Stroke}
@@ -41,7 +41,11 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
   async function run(job:Job):Promise<Result>{
     switch(job.kind){
       case 'start':
-        if(ink||media)throw Error('Worker already started')
+        if(job.restart){
+          media?.dispose()
+          bitmap?.close();bitmap=undefined;last=undefined
+          preview=undefined;swept=ZERO;hidden.clear()
+        }else if(ink||media)throw Error('Worker already started')
         cfg=job.values
         ink=new InkWorker(job.values,now,{make,output:(_t,_epoch,image)=>{bitmap=image},lost:()=>{bitmap=undefined}})
         media=new DecoderWorker(job.values,decoder,now)

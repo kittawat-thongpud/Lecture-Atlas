@@ -29,14 +29,17 @@ export class Client {
   private seq:number=ZERO
   private bytes:number=ZERO
   private disposed=false
-  constructor(private readonly worker:Worker,private readonly v:Values,scope:Scope,private readonly now:Clock){
-    const stop=(e:Error)=>{
+  constructor(private readonly worker:Worker,private readonly v:Values,scope:Scope,private readonly now:Clock,
+    private warm=false,park?:(worker:Worker)=>boolean){
+    const stop=(e:Error,clean=false)=>{
+      if(this.disposed)return
       worker.onmessage=null;worker.onerror=null
-      worker.terminate();this.disposed=true
+      this.disposed=true
+      if(!clean||this.waiting.size||!park?.(worker))worker.terminate()
       visit(Array.from(this.waiting.values()),validationSlice(now),r=>r.bad(e))
       this.waiting.clear();this.bytes=ZERO
     }
-    scope.own(()=>stop(Error('View closed')))
+    scope.own(()=>stop(Error('View closed'),true))
     worker.onerror=e=>stop(Error(e.message))
     worker.onmessage=({data}:{data:{id:number;value:Result}})=>{
       const {id,value}=data,entry=this.waiting.get(id)
@@ -63,6 +66,7 @@ export class Client {
     }
     if(this.disposed||this.depth>=this.v['runtime.limits.maxQueueDepth']||bytes>cap||
       this.bytes+bytes>this.v['runtime.limits.maxQueueBytes'])return Promise.reject(Error('Worker backpressure'))
+    if(this.warm&&job.kind==='start'){job={...job,restart:true};this.warm=false}
     const id=++this.seq
     return new Promise((ok,bad)=>{
       const post=()=>this.worker.postMessage({id,job},transfer)

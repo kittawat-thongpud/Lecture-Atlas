@@ -271,6 +271,8 @@ export class CanvasStore {
     this.cancel()
     await this.flush('close')
     demand(this.saved,'Unsaved operations retained')
-    try{await this.channel.send({kind:'close'})}finally{this.channel.stop();this.owner.close()}
+    let closed=false
+    try{await this.channel.send({kind:'close'});closed=true}
+    finally{this.channel.stop(undefined,closed);this.owner.close()}
   }
 }

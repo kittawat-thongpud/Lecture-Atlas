@@ -11,7 +11,8 @@ export class StorageClient {
   private total:number=ZERO
   private disposed=false
   private clear:(()=>void)|undefined
-  constructor(readonly worker:Worker,readonly v:Values,private readonly now:Clock,private readonly release=()=>{},private readonly trace?:Sidecar){
+  constructor(readonly worker:Worker,readonly v:Values,private readonly now:Clock,private readonly release=()=>{},private readonly trace?:Sidecar,
+    private readonly park?:(worker:Worker)=>boolean){
     demand(v['runtime.limits.reservedStorageWorkers']===ONE,'Storage reservation')
     worker.onerror=e=>this.stop(Error(e.message))
     worker.onmessageerror=()=>this.stop(Error('Storage transport'))
@@ -26,8 +27,12 @@ export class StorageClient {
       this.pending.values().next().value?.start()
     }
   }
-  stop(e=Error('Storage closed')){
-    this.clear?.();this.worker.terminate();this.release();this.disposed=true
+  stop(e=Error('Storage closed'),closed=false){
+    if(this.disposed)return
+    this.clear?.();this.disposed=true
+    this.worker.onmessage=null;this.worker.onerror=null;this.worker.onmessageerror=null
+    if(!closed||this.pending.size||!this.park?.(this.worker))this.worker.terminate()
+    this.release()
     visit(Array.from(this.pending.values()),validationSlice(this.now),item=>item.reject(e))
     this.pending.clear();this.total=ZERO
   }

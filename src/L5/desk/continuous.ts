@@ -4,9 +4,10 @@ import {add,each,clock,transform,type Page,type Shelf} from '../../L4/library/ca
 import {wakeDeadline} from '../../L1/scheduler.js'
 import {type Studio,type Report} from './ports.js'
 import {$} from './icons.js'
+import {turnInk,type Location} from './turn-ink.js'
 
 interface Row {page:Page;top:number;bottom:number}
-export interface Location {x:number;y:number;zoom:number}
+export type {Location} from './turn-ink.js'
 type Turn=(page:Page,where:Location)=>Promise<void>
 type Run=(task:()=>Promise<void>)=>Promise<void>
 
@@ -30,7 +31,9 @@ export class Continuous {
  private replaying=false
  private input:(PointerEvent|WheelEvent)[]=[]
  private chrome:HTMLElement|undefined
- private stop:(()=>void)|undefined
+ private overlay:ReturnType<typeof turnInk>
+ private destination:Row|undefined
+ private resume:(()=>void)|undefined
  constructor(private lib:Shelf,private turn:Turn,private run:Run,private fail:Report){
   const {d,p}=lib.current()
   const gap=cfg['ui.ux.spacingPx']*TWO/Math.min(innerWidth/p.w,innerHeight/p.h)
@@ -47,16 +50,17 @@ export class Continuous {
   this.app.classList.add('stacked')
   const options={capture:true,signal:this.scope.signal}
   this.app.addEventListener('pointerdown',this.down,options)
-  this.app.addEventListener('pointermove',this.buffer,options)
   this.app.addEventListener('pointerup',this.end,options)
   this.app.addEventListener('pointercancel',this.end,options)
   this.app.addEventListener('contextmenu',this.context,options)
-  this.app.addEventListener('wheel',this.wheel,{...options,passive:false})
-  window.addEventListener('blur',()=>{this.contacts.clear();this.input=[]},{signal:this.signal})
+  window.addEventListener('blur',()=>this.discard(),{signal:this.signal})
+ }
+ private discard(){
+  this.resume?.();this.contacts.clear();this.input=[]
+  this.overlay?.close();this.overlay=undefined
  }
  private get signal(){return this.scope.signal}
  attach(view:Studio,where?:Location){
-  this.stop?.()
   this.view=view
   const {d,p:page}=this.lib.current()
   this.current=this.rows[d.pages.indexOf(page)]!
@@ -81,16 +85,16 @@ export class Continuous {
   view.root.dataset.page=page.id
   this.scale=ZERO
   this.move(true)
-  this.stop=view.services.frames.listen(view.scope,()=>this.move())
+  view.viewport.moved=()=>this.move()
  }
  close(){
-  this.scope.abort();this.stop?.();this.pending?.()
-  if(this.view)delete this.view.viewport.constrain
+  this.scope.abort();this.discard();this.pending?.()
+  if(this.view){delete this.view.viewport.constrain;delete this.view.viewport.moved}
   this.chrome?.remove()
-  this.app.classList.remove('stacked','switching-page')
+  this.app.classList.remove('stacked','switching-page','solo-sheet')
   this.layer.remove()
+  each(Array.from(this.images.values()),el=>this.clearPoster(el))
   this.images.clear()
-  this.input=[]
  }
  private move(initial=false){
   const v=this.view
@@ -124,14 +128,21 @@ export class Continuous {
   const img=new Image(),url=URL.createObjectURL(file)
   try{
    img.src=url;await img.decode()
-   if(el.isConnected)el.replaceChildren(img)
+   if(el.isConnected&&el.firstElementChild?.tagName!=='CANVAS')el.replaceChildren(img)
   }finally{URL.revokeObjectURL(url)}
+ }
+ private solo(only:boolean){
+  this.app.classList.toggle('solo-sheet',only);this.layer.hidden=only
  }
  private paint(){
   const first=this.at(ZERO),last=this.at(innerHeight)
   const live=new Set(this.rows.slice(first,last+ONE))
+  const end=this.rows[last]!
+  if(this.position(end).y>=innerHeight)live.delete(end)
+  // Fully centred pages use the same opaque backdrop as single-page mode.
+  this.solo(!this.turning&&live.size===ONE&&live.has(this.current))
   each(Array.from(this.images),([row,el])=>{
-   if(!live.has(row)){el.remove();this.images.delete(row)}
+   if(!live.has(row)){this.clearPoster(el);el.remove();this.images.delete(row)}
   })
   each(Array.from(live),row=>{
    const {page}=row
@@ -144,7 +155,7 @@ export class Continuous {
     this.images.set(row,el);this.layer.append(el)
     if(row!==this.current)void this.poster(row,el).catch(this.fail)
    }
-   el.hidden=row===this.current
+   el.hidden=row===this.current&&!this.turning
    const {x,y,zoom}=this.position(row)
    el.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+zoom+')'
   })
@@ -178,6 +189,7 @@ export class Continuous {
   const pen=this.view.snapshot.effective['input.stylus.penOnly']
   if(e.pointerType==='touch'&&(pen==='on'||pen==='auto'&&document.documentElement.dataset.stylus==='seen'))return
   if(this.view.active()||this.contacts.size>ONE||this.view.root.classList.contains('readingOnly'))return
+  if(this.layer.hidden)return
   const row=this.hit(e)
   if(row&&row!==this.current)this.activate(row,e)
  }
@@ -193,6 +205,7 @@ export class Continuous {
   if(this.replaying)return
   if(!this.contacts.delete(e.pointerId))return
   this.buffer(e)
+  if(e.pointerType==='pen')this.resume?.()
   // A pen can intentionally edit the less visible sheet. Do not switch
   // back to the centred sheet until the next navigation gesture.
   if(e.pointerType==='touch'&&!this.view?.active())this.schedule()
@@ -204,10 +217,17 @@ export class Continuous {
    if(e.type==='pointerdown'&&e.isTrusted)this.app.setPointerCapture(e.pointerId)
    if(e.type==='pointermove'&&!this.contacts.has(e.pointerId))return
   }
-  if(this.input.length>=cfg['runtime.limits.maxPointsPerStroke']){
-   this.input=[];this.fail(Error('Input limit while opening page'));return
+  if(this.input.length>=cfg['runtime.limits.maxIterations']){
+   this.discard();this.fail(Error('Input limit while opening page'));return
   }
-  add(this.input,e,cfg['runtime.limits.maxPointsPerStroke'])
+  add(this.input,e)
+  if(e instanceof PointerEvent){
+   if(e.type==='pointerdown'&&e.pointerType==='pen'&&this.view&&this.destination&&!this.overlay){
+    try{this.overlay=turnInk(this.layer,this.view,this.destination.page,this.position(this.destination))}
+    catch{return} // Resource limits disable only the temporary preview.
+   }
+   this.overlay?.feed(e)
+  }
  }
  private replay(){
   const target=this.view?.root.querySelector<HTMLElement>('.lui-ink')
@@ -217,6 +237,9 @@ export class Continuous {
    each(this.input,event=>{
     const e=event instanceof WheelEvent?new WheelEvent(event.type,event):new PointerEvent(event.type,event)
     Object.defineProperty(e,'timeStamp',{value:event.timeStamp})
+    if(event instanceof PointerEvent&&event.getCoalescedEvents){
+     Object.defineProperty(e,'getCoalescedEvents',{value:()=>event.getCoalescedEvents()})
+    }
     target.dispatchEvent(e)
    })
    each(Array.from(this.contacts),id=>{
@@ -227,23 +250,61 @@ export class Continuous {
  private activate(row:Row,first?:PointerEvent){
   if(this.turning||this.signal.aborted)return
   void this.run(async()=>{
-   this.turning=true;this.pending?.()
-   if(first)this.buffer(first)
-   this.view?.cam.fling(ZERO,ZERO)
-   this.app.classList.add('switching-page')
+   this.turning=true;this.pending?.();this.destination=row
+   this.solo(false)
+   const options={capture:true,signal:this.signal}
+   this.app.addEventListener('pointermove',this.buffer,options)
+   this.app.addEventListener('wheel',this.wheel,{...options,passive:false})
    try{
+    if(first)this.buffer(first)
+    this.view?.cam.fling(ZERO,ZERO)
+    this.app.classList.add('switching-page')
     await this.turn(row.page,this.position(row))
+    if(this.signal.aborted)return
     this.replay()
+    this.view?.present()
    }finally{
+    this.app.removeEventListener('pointermove',this.buffer,true)
+    this.app.removeEventListener('wheel',this.wheel,true)
+    this.overlay?.close();this.overlay=undefined;this.destination=undefined
+    const el=this.images.get(this.current)
+    if(el){el.hidden=true;this.clearPoster(el)}
     this.chrome?.remove();this.chrome=undefined
     this.app.classList.remove('switching-page')
     this.input=[];this.turning=false
+    this.solo(this.images.size===ONE&&!!el)
+    this.view?.invalidate()
    }
   })
  }
+ // Flush the previous writer immediately. Only the expensive poster and
+ // remount yield to the pen, bounded by the configured preview delay.
+ waitForPreview(){
+  const v=this.view!.snapshot.effective
+  if(!this.overlay?.active()||!v['render.pipeline.preemptBackgroundOnStylusDown'])return
+  return new Promise<void>(done=>{
+   const wake=()=>{stop();this.resume=undefined;done()}
+   const stop=wakeDeadline(Math.min(v['storage.persistence.previewDelayMs'],v['storage.persistence.journalMaxWaitMs']),wake)
+   this.resume=wake
+  })
+ }
+ private clearPoster(el:HTMLElement){
+  const old=el.firstElementChild
+  if(old instanceof HTMLCanvasElement)old.width=ZERO
+  el.replaceChildren()
+ }
+ capture(snapshot:HTMLCanvasElement){
+  const el=this.images.get(this.current)
+  if(!this.turning||!el)return false
+  this.clearPoster(el);el.append(snapshot)
+  return true
+ }
  async freeze(){
   const el=this.images.get(this.current)
-  if(el){await this.poster(this.current,el);el.hidden=false}
+  if(el){
+   if(!(el.firstElementChild instanceof HTMLCanvasElement))await this.poster(this.current,el)
+   el.hidden=false
+  }
   // Preserve the exact dock and zoom layout while the next worker attaches.
   const root=this.view!.root,chrome=document.createElement('div')
   chrome.className=root.className+' frozen-rails'

@@ -1,5 +1,5 @@
-import {type Values,ONE} from '../L1/generated/registry.js'
-import type {Clock} from '../L1/bounds.js'
+import {type Values,ZERO,ONE,TWO} from '../L1/generated/registry.js'
+import {type Clock,visit,validationSlice} from '../L1/bounds.js'
 import {Frames,Scheduler,browserFrames} from '../L1/scheduler.js'
 import {WorkerBroker} from '../L1/leases.js'
 import {Scope} from '../L1/scope.js'
@@ -26,17 +26,42 @@ export class Application {
     const scope=workspace.child('document').child('view')
     return {scope,close:()=>workspace.close()}
   }
+  // Only the next view in this same page turn may inherit idle transports.
+  // All view scopes, message handlers and document state are replaced.
+  private passing=false
+  private readonly renderers:Worker[]=[]
+  private writer:Worker|undefined
+  async pageTurn(remount:()=>Promise<void>){
+    if(this.passing)throw Error('Page already changing')
+    this.passing=true
+    try{await remount()}finally{
+      this.passing=false
+      this.writer?.terminate();this.writer=undefined
+      visit(this.renderers,validationSlice(this.now),worker=>worker.terminate())
+      this.renderers.length=ZERO
+    }
+  }
   render(v:Values,scope:Scope){
     const release=this.workers.acquire('render')
+    const warm=this.renderers.pop()
     try{
       scope.own(release)
-      return new Client(new Worker('/worker.mjs',{type:'module'}),v,scope,this.now)
-    }catch(e){release();throw e}
+      return new Client(warm??new Worker('/worker.mjs',{type:'module'}),v,scope,this.now,!!warm,worker=>{
+        if(!this.passing||this.renderers.length>=TWO)return false
+        this.renderers[this.renderers.length]=worker
+        return true
+      })
+    }catch(e){warm?.terminate();release();throw e}
   }
   storage(v:Values){
     const release=this.workers.acquire('storage')
-    try{return new StorageClient(new Worker('/storage.mjs',{type:'module'}),v,this.now,release,this.trace)}
-    catch(e){release();throw e}
+    const warm=this.writer;this.writer=undefined
+    try{return new StorageClient(warm??new Worker('/storage.mjs',{type:'module'}),v,this.now,release,this.trace,worker=>{
+      if(!this.passing||this.writer)return false
+      this.writer=worker
+      return true
+    })}
+    catch(e){warm?.terminate();release();throw e}
   }
 }
 export function application(host:Window,v:Values,now:Clock){

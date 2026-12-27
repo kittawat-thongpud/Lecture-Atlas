@@ -51,6 +51,46 @@ async function test(){
   const lower=await paper()
   assert(lower.y>290)
   await page(2)
+  const cdp=await p.context().newCDPSession(p)
+  const pen=(type,x,y)=>cdp.send('Input.dispatchMouseEvent',{type,pointerType:'pen',button:'left',buttons:type==='mouseReleased'?0:1,force:.7,x,y})
+  // Hold a page transition deterministically. A real CDP pen must draw on
+  // the visible target before mount, then keep writing across pointer transfer.
+  await p.evaluate(async()=>{
+   const {Editor}=await import('/L5/desk/editor.js')
+   const old=Editor.prototype.remount
+   Editor.prototype.remount=async function(...args){
+    Editor.prototype.remount=old
+    await new Promise(resolve=>window.resumeTurn=resolve)
+    return old.apply(this,args)
+   }
+  })
+  const y=lower.y-96
+  await pen('mousePressed',420,y);await pen('mouseMoved',560,y)
+  await p.waitForFunction(()=>window.resumeTurn!==undefined)
+  await p.waitForFunction(y=>{
+   const c=document.querySelector('canvas[data-layer=live-turn]')
+   if(!c)return false
+   const r=c.getBoundingClientRect()
+   return r.width>0&&c.getContext('2d').getImageData((420-r.x)*c.width/r.width-2,(y-r.y)*c.height/r.height-2,8,8).data.some((v,i)=>i%4===3&&v>0)
+  },y)
+  await shot('pen-bridge')
+  await p.evaluate(()=>window.resumeTurn())
+  await page(1)
+  assert.equal(await q('canvas[data-layer=live-turn]').count(),0)
+  await pen('mouseMoved',700,y);await pen('mouseReleased',740,y)
+  await ink()
+  await click('[data-action=undo]');await ink(false)
+  // Canceled pen contact should leave the other page's original ink untouched.
+  await p.evaluate(y=>{
+   const app=document.querySelector('#app')
+   for(const type of ['pointerdown','pointermove','pointercancel']){
+    const e=new PointerEvent(type,{clientX:630,clientY:y,pointerType:'pen',pressure:.8,pointerId:55,bubbles:true,buttons:1})
+    ;(type==='pointerdown'?app.querySelector('.lui-ink'):app).dispatchEvent(e)
+   }
+  },lower.y+114)
+  await page(2);await ink()
+  assert.equal(await q('canvas[data-layer=live-turn]').count(),0)
+  console.log('PASS live preview through delayed page turn, pen capture transfer, single undo and canceled neighbour contact')
   // One stroke on the other visible sheet, without an activation click.
   await draw(390,lower.y-97,733,lower.y-70)
   await page(1);await ink()
@@ -94,8 +134,6 @@ async function test(){
   await q('.range').waitFor();await act('batch');await click('.names[aria-label="Flow.pdf"]')
   await page(1);await q('.pdfBase').waitFor()
   await mode('long');assert.deepEqual(await dock(),single)
-  const cdp=await p.context().newCDPSession(p)
-  const pen=(type,x,y)=>cdp.send('Input.dispatchMouseEvent',{type,pointerType:'pen',button:'left',buttons:type==='mouseReleased'?0:1,force:.7,x,y})
   await pen('mousePressed',460,430);await pen('mouseMoved',670,450);await pen('mouseReleased',710,450);await ink()
   const touch=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y],i)=>({x,y,id:i+1,radiusX:4,radiusY:4}))})
   await touch('touchStart',[[630,700]])

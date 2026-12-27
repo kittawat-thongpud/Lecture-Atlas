@@ -68,12 +68,10 @@ export class Objects{
   this.v.history(back?'undo':'redo')
   await this.ready
  }
- loaded(){return this.ready}
- async flush(){
+ async loaded(){
   await this.ready
   const {v}=this
   if(v.scope.signal.aborted)return
-  this.sel.cancelActive()
   if(v.metrics().queue||v.renderPending()){
    await new Promise<void>((ok,no)=>{
     const end=clock()+cfg['runtime.limits.hostTimeoutMs']
@@ -83,11 +81,17 @@ export class Objects{
     })
    })
   }
+ }
+ async flush(turn?:import('./continuous.js').Continuous){
+  const {v}=this
+  this.sel.cancelActive()
+  await this.loaded()
+  if(v.scope.signal.aborted)return
   const m=v.metrics(),revision=m.revision+'|'+m.edits+'|'+this.d.modified
   if(revision===this.checkpoint&&!this.changed)return
   const snapshot=v.covers.exportPage()
   const file=await asBlob(snapshot)
-  snapshot.width=ZERO
+  if(!turn?.capture(snapshot))snapshot.width=ZERO
   if(v.metrics().commits||v.metrics().edits||this.changed)this.d.modified=Date.now()
   const media=new Map([['preview/'+this.p.id,file]])
   if(this.d.type==='PDF'){

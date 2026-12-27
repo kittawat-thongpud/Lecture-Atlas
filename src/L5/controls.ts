@@ -179,10 +179,10 @@ export class Tools {
     this.resize(this.size+direction*defs[widthKey(this.selected)].step!)
     this.showSize()
   }
-  style(seed:number){
+  style(seed:number,fit=this.fit()||ONE){
     const tool=this.selected==='erase'?'ball':this.selected
     const style=inkStyle(this.v,tool,this.color,seed)
-    style.width=(this.widths.get(tool)??style.width)/(this.fit()||ONE)
+    style.width=(this.widths.get(tool)??style.width)/fit
     style.opacity=this.alpha.get(tool)??style.opacity
     return style
   }

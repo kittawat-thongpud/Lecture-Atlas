@@ -1,7 +1,7 @@
-import {RIGHT_DEG,TWO,ZERO,ONE,MS,HALF,INK_CHUNK,SEGMENT_RUN,type Values} from '../L1/generated/registry.js'
-import {type Clock,Bound,visit,validationSlice} from '../L1/bounds.js'
+import {ZERO,ONE,MS,HALF,INK_CHUNK,SEGMENT_RUN,type Values} from '../L1/generated/registry.js'
+import {type Clock,visit,validationSlice} from '../L1/bounds.js'
 import {type Scope} from '../L1/scope.js'
-import {type Sample,type Style,type Stroke,InkPool,LiveInk,point,type Point} from '../L3/ink.js'
+import {type Style,type Stroke,InkPool,LiveInk,point,type Point} from '../L3/ink.js'
 import {snap} from '../L3/snap.js'
 import {paint} from '../L3/paint.js'
 import type {Camera} from '../L3/camera.js'
@@ -12,6 +12,7 @@ import type {Snapshot} from '../L1/config.js'
 import type {Tools,ToolRoute} from './controls.js'
 import type {LiveEraser} from './live-eraser.js'
 import {ToolTip} from './tool-tip.js'
+import {inkInput} from './ink-input.js'
 export interface InputSink {
   draft?:(stroke:Stroke)=>void
   revoke?:()=>void
@@ -32,11 +33,7 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
   let touches=new Map<number,Point>(),last:number=ZERO,dx:number=ZERO,dy:number=ZERO
   const surface=()=>style?.tool==='marker'?paper:ink
   let lastMoved:number=ZERO,anchor:Point|undefined
-  const sample=(e:PointerEvent):Sample=>{
-    const barrel=tools.selected==='fountain'&&e.twist?e.twist*Math.PI/(RIGHT_DEG*TWO):ZERO
-    const magnitude=barrel?Math.max(ONE,Math.hypot(e.tiltX,e.tiltY)):ZERO
-    return {...cam.doc(tools.guide&&stroke?tools.guide({x:e.clientX,y:e.clientY}):{x:e.clientX,y:e.clientY}),tiltX:barrel?magnitude*Math.cos(barrel):e.tiltX,tiltY:barrel?magnitude*Math.sin(barrel):e.tiltY,
-    pressure:e.pressure,time:e.timeStamp}}
+  const feed=inkInput(v,cam,tools,now)
   let route:ToolRoute|undefined
   let dirty=false,reusable:number=ZERO
   const clear=()=>{reusable=ZERO;surface().clear()}
@@ -66,17 +63,6 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
     }
     sink.hot(now()-start)
   }
-  const empty:readonly Sample[]=[]
-  const collect=(events:readonly PointerEvent[]|undefined)=>{
-    if(!events?.length)return empty
-    const list:Sample[]=[],limit=v['input.stylus.maxSamplesPerTick']
-    if(events.length>limit)throw Error('Input batch overflow')
-    const g=new Bound(limit,now()+v['runtime.limits.hotSliceMs'],now)
-    let i:number=ZERO
-    for(;i<events.length&&g.take();i++)list[i]=sample(events[i]!)
-    if(i!==events.length)throw Error('Sample deadline')
-    return list
-  }
   const cancel=()=>{
     tip.hide()
     if(sweeps.length)sink.eraser.cancel()
@@ -93,14 +79,10 @@ export function connect(root:HTMLElement,v:Values,cam:Camera,scope:Scope,tools:T
       sweeps[sweeps.length]={a:previous??p,b:p,r:diameter*HALF}
       previous=p;return
     }
-    const p=sample(e)
     if(e.type==='pointerdown'||!anchor||Math.hypot(e.clientX-anchor.x,e.clientY-anchor.y)>v['input.gestures.dragSlopPx']){
       lastMoved=e.timeStamp;anchor={x:e.clientX,y:e.clientY}
     }
-    const group=v['input.stylus.coalescing']?collect(e.getCoalescedEvents?.()):empty
-    const future=v['input.stylus.predictionEnabled']?collect(e.getPredictedEvents?.()):empty
-    if(!group.length&&!future.length)stroke.real(p)
-    else stroke.feed(p,group,future)
+    feed(stroke,e)
     if(e.type==='pointerup'){
       dirty=false
       const sealed=stroke.finish('ink-'+serial,serial++,style!)

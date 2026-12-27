@@ -58,10 +58,11 @@ export class Editor{
  private async turn(p:Page,where:Location){
   const {lib}=this,{p:prior}=lib.current()
   if(!this.flow||prior===p)return
-  await this.flush()
+  await this.flush(this.flow)
   const base=await this.base(p)
   await this.flow.freeze()
-  await this.remount(p,where,base)
+  const services=this.studio!.view.services
+  await services.pageTurn(()=>this.remount(p,where,base,services))
   await lib.save()
  }
  async refreshSettings(){
@@ -69,7 +70,7 @@ export class Editor{
   const {p}=this.lib.current(),{x,y,zoom}=this.studio.view.cam
   await this.remount(p,{x,y,zoom},await this.base(p))
  }
- private async remount(p:Page,where:Location,base:Awaited<ReturnType<Editor['base']>>){
+ private async remount(p:Page,where:Location,base:Awaited<ReturnType<Editor['base']>>,application?:Studio['services']){
   const {t,d}=this.lib.current()
   this.remember()
   await this.studio?.dispose()
@@ -78,7 +79,7 @@ export class Editor{
   const bar=$('main').querySelector('.pageBar')!
   bar.outerHTML=pager(d,p)
   $('context').replaceChildren()
-  await this.sheet(base,where)
+  await this.sheet(base,where,application)
  }
 
  rename(){
@@ -86,11 +87,12 @@ export class Editor{
   const label=document.querySelector('#app header strong,#main .docTitle')
   if(label)label.textContent=d.title
  }
- async flush(){
+ async flush(turn?:Continuous){
   this.later?.();this.later=undefined
   await this.studio?.drain()
   if(this.update){this.update();await this.lib.save()}
-  if(this.objects)await this.objects.flush()
+  if(turn)await turn.waitForPreview()
+  if(this.objects)await this.objects.flush(turn)
  }
  async leave(){
   await this.flush()
@@ -144,7 +146,7 @@ export class Editor{
   if(lib.s.mode==='long'&&d.type!=='Board'){this.flow=this.strip();t.continuous=true}
   await this.sheet(await this.base(p))
  }
- private async sheet(base:Awaited<ReturnType<Editor['base']>>,where?:Location){
+ private async sheet(base:Awaited<ReturnType<Editor['base']>>,where?:Location,application?:Studio['services']){
   const {lib}=this,{d,p,t}=lib.current(),board=d.type==='Board'
   let memory=this.memory?.key===t.key?this.memory:undefined
   this.memory=undefined
@@ -179,7 +181,7 @@ export class Editor{
    }
    this.flow?.attach(view,where)
   }
-  this.studio=await boot(document,window,this.ports.openPdf,this.ports.bundles,{page:p.inkKey??p.id,key:p.id==='canvas'&&lib.s.groups[ZERO]===lib.g?'local/canvas':'view/'+t.key+'/'+p.id,size:{width:p.w,height:p.h},ready,setup:this.setup,fail:this.warn})
+  this.studio=await boot(document,window,this.ports.openPdf,this.ports.bundles,{...(application?{application}:{}),page:p.inkKey??p.id,key:p.id==='canvas'&&lib.s.groups[ZERO]===lib.g?'local/canvas':'view/'+t.key+'/'+p.id,size:{width:p.w,height:p.h},ready,setup:this.setup,fail:this.warn})
   if(memory?.reading&&d.type==='PDF')await textLayer(lib,p,this.studio.view,this.ports)
   if(where)await this.objects?.loaded()
   // A later settings remount restores its own camera and configuration.
