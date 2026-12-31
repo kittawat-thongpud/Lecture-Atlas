@@ -68,36 +68,50 @@ export class Artwork{
  readonly bg=document.createElement('canvas')
  private images=new Map<string,HTMLImageElement|ImageBitmap>()
  private live=new Map<string,HTMLImageElement>()
+ private displayed:Item[]=[]
+ private playing=new Set<HTMLImageElement>()
  private observer=new IntersectionObserver(rows=>each(rows,r=>{
   const img=r.target as HTMLImageElement
   if(!img.isConnected)return
-  if(r.isIntersecting){
-   if(!img.hasAttribute('src')){
-    if(this.postersOnly)this.layer.style.visibility=''
-    img.src=img.dataset.src!
-   }
+  if(r.isIntersecting&&!img.hidden){
+   if(!img.hasAttribute('src'))img.src=img.dataset.src!
+  }else if(img.hasAttribute('src')){
+   img.removeAttribute('src')
+   this.play(img,false)
   }
-  else img.removeAttribute('src')
  }))
- private postersOnly=false
- private updatePosters(){
-  // The backing canvas still supplies snapshots, exports and PDF art. Avoid
-  // blending that entire sheet under the same visible GIFs a second time.
-  let ready=this.postersOnly
-  if(ready)each(Array.from(this.live.values()),el=>{
-   if(!el.hidden&&(!el.dataset.src||el.hasAttribute('src')&&(!el.complete||!el.naturalWidth)))ready=false
-  })
-  this.layer.style.visibility=ready?'hidden':''
+ // Only one surface owns a GIF's pixels at a time. Pending and failed
+ // animations retain their own still without showing other GIFs' stills.
+ private play(el:HTMLImageElement,ready:boolean){
+  if(this.view.scope.signal.aborted||!el.isConnected||this.playing.has(el)===ready)return
+  if(ready)this.playing.add(el)
+  else this.playing.delete(el)
+  el.style.visibility=ready?'':'hidden'
+  // Preserve the live drag geometry if a decode finishes mid-transform.
+  this.paint(undefined,this.displayed)
+ }
+ private split=false
+ snapshot(){
+  if(!this.split)return this.layer
+  const page=document.createElement('canvas')
+  page.width=this.p.w;page.height=this.p.h
+  this.paint(page.getContext('2d')!)
+  return page
  }
  constructor(readonly lib:Shelf,readonly view:Studio,readonly p:Page,private cache:PageWindow){
   const paper=view.root.querySelector('.paper')!
   each([this.bg,this.layer],c=>{c.width=p.w;c.height=p.h})
   this.bg.className='stationery';paper.prepend(this.bg)
   this.layer.className='artwork';paper.append(this.layer)
+  // Exports use the frozen image in document order, including on mixed pages.
+  view.covers.artwork={layer:this.layer,draw:ctx=>{
+   if(!this.split)return false
+   this.paint(ctx);return true
+  }}
   view.scope.own(()=>{
    this.observer.disconnect()
    each(Array.from(this.live.values()),el=>el.removeAttribute('src'))
-   this.live.clear();this.images.clear()
+   this.live.clear();this.images.clear();this.playing.clear();this.displayed=[];delete view.covers.artwork
   })
  }
  async background(){
@@ -127,7 +141,7 @@ export class Artwork{
   this.images.delete(o.id)
   const old=this.live.get(o.id)
   if(old){
-   old.remove();this.observer.unobserve(old);this.live.delete(o.id)
+   old.remove();this.observer.unobserve(old);this.live.delete(o.id);this.playing.delete(old)
    old.removeAttribute('src')
   }
   if(o.kind==='Equation'){
@@ -148,10 +162,13 @@ export class Artwork{
     const {blob,img}=picture
     this.images.set(o.id,img)
     if(blob.type==='image/gif'&&o.kind==='Image'&&o.url){
+     if(this.live.has(o.id))return
      const el=new Image()
      el.decoding='async'
      this.live.set(o.id,el)
-     el.onload=el.onerror=()=>this.updatePosters()
+     el.style.visibility='hidden'
+     el.onload=()=>this.play(el,!!el.naturalWidth&&el.hasAttribute('src'))
+     el.onerror=()=>this.play(el,false)
      el.className='animated';this.layer.parentElement?.append(el)
      // A still is already available for input, printing and saving. Never
      // hold any of those operations on the animation URL.
@@ -159,7 +176,7 @@ export class Artwork{
       if(this.view.scope.signal.aborted||this.live.get(o.id)!==el)return
       el.dataset.src=url
       this.observer.observe(el)
-     },()=>{if(this.live.get(o.id)===el)this.updatePosters()})
+     },()=>this.play(el,false))
     }
    }
   }
@@ -179,13 +196,17 @@ export class Artwork{
   if(!target)c.clearRect(ZERO,ZERO,this.p.w,this.p.h)
   each(items,o=>objects.set(o.id,o))
   if(!target){
+   this.displayed=items
    let moving:number=ZERO
    each(Array.from(this.live),([id,node])=>{
     node.hidden=!objects.has(id)
-    if(!node.hidden)moving++
+    if(!node.hidden&&this.playing.has(node))moving++
    })
-   this.postersOnly=!d.edges.length&&moving===items.length
-   this.updatePosters()
+   // A sheet made entirely of playing GIFs can keep its hidden export
+   // bitmap. A visible artwork layer must omit every playing poster.
+   const hidden=!d.edges.length&&moving===items.length
+   this.split=!hidden&&moving>ZERO
+   this.layer.style.visibility=hidden?'hidden':''
   }
   each(d.edges,([a,b])=>{
    const left=objects.get(a!),right=objects.get(b!)
@@ -218,7 +239,7 @@ export class Artwork{
     const scale=Math.min(o.w/img.width,o.h/img.height),w=img.width*scale
     c.drawImage(img,o.align==='left'?ZERO:o.align==='right'?o.w-w:(o.w-w)*HALF,ZERO,w,img.height*scale)
    }else if(img){
-    c.drawImage(img,ZERO,ZERO,o.w,o.h)
+    if(target||!live||!this.split||!this.playing.has(live))c.drawImage(img,ZERO,ZERO,o.w,o.h)
     if(live&&!target)Object.assign(live.style,{width:o.w+'px',height:o.h+'px',transform:'translate('+o.x+'px,'+o.y+'px) rotate('+o.angle+'deg)'})
    }else if(o.kind==='Text'||o.kind==='Equation')text(c,o)
    else if(o.kind!=='Image')shape(c,o)

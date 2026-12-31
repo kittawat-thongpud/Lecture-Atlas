@@ -100,7 +100,7 @@ export class Objects{
   if(this.d.type==='PDF'){
    const result=await v.ink.send({kind:'region',box:{left:ZERO,top:ZERO,right:this.p.w,bottom:this.p.h}})
    media.set('pdf-ink/'+this.p.id,new Blob([JSON.stringify(splitLines(result.shapes!))]))
-   if(this.p.items.length)media.set('pdf-art/'+this.p.id,await asBlob(this.art.layer))
+   if(this.p.items.length)media.set('pdf-art/'+this.p.id,await asBlob(this.art.snapshot()))
   }
   await this.lib.save(media)
   this.cache.stored(this.p,revision,snapshot);this.changed=false

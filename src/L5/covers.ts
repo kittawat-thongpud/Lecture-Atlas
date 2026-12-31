@@ -88,6 +88,7 @@ export class Covers {
   }
   reset(){visit(Array.from(this.visible.values()),validationSlice(this.now),c=>{c.node.hidden=false})}
   get count(){return this.visible.size}
+  artwork?:{layer:HTMLCanvasElement;draw:(ctx:CanvasRenderingContext2D)=>boolean}
   exportPage(reveal=false){
     const doc=this.paper.ownerDocument,out=doc.createElement('canvas'),{width,height}=this.size
     const base=this.paper.querySelector<HTMLCanvasElement>('canvas[data-layer=committed]')!
@@ -101,6 +102,7 @@ export class Covers {
     visit(Array.from(this.paper.querySelectorAll('canvas')),validationSlice(this.now),el=>{
       const id=el.dataset.layer??''
       if(el.hidden||el.closest('.loading-ink')||el.classList.contains('stationery')&&el.style.visibility==='hidden'||id.startsWith('live')||id==='transient'||id.endsWith('-scratch'))return
+      if(el===this.artwork?.layer&&this.artwork.draw(ctx))return
       const s=el.style
       ctx.drawImage(el,pct(s.left,width,ZERO),pct(s.top,height,ZERO),pct(s.width,width,width),pct(s.height,height,height))
     })
