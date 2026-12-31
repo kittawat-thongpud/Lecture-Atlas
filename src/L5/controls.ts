@@ -12,6 +12,7 @@ export interface ToolRoute {
   deselect():void
 }
 type Instrument=Tool|'erase'
+import {wakeDeadline} from '../L1/scheduler.js'
 export class Tools {
   guide:((p:{x:number;y:number})=>{x:number;y:number})|undefined
   route:ToolRoute|undefined
@@ -19,7 +20,7 @@ export class Tools {
   private readonly chooseTool:(tool:Instrument)=>void
   private readonly refresh:()=>void
   private readonly feedback:HTMLElement
-  private until:number=ZERO
+  private hide:(()=>void)|undefined
   private readonly showSize:()=>void
   color:string
   eraseMode:Values['tools.eraser.mode']
@@ -50,8 +51,10 @@ export class Tools {
     const feedback=this.feedback=dock.querySelector<HTMLElement>('.tip-feedback')!
     const value=feedback.querySelector<HTMLElement>('.tip-value')!
     const caption=feedback.querySelector<HTMLElement>('.tip-kind')!
+    scope.own(()=>this.hide?.())
     this.showSize=()=>{
-      this.until=now()+v['ui.ux.brushReadoutMs']
+      this.hide?.()
+      this.hide=wakeDeadline(v['ui.ux.brushReadoutMs'],()=>this.dismissSize())
       feedback.classList.add('visible')
     }
     const sample=dialog.querySelector<HTMLElement>('.tip-preview')!
@@ -152,11 +155,9 @@ export class Tools {
     this.chooseTool(state.selected);this.dismissSize()
   }
   dismissSize(){
-    if(!this.until)return
-    this.until=ZERO
+    this.hide?.();this.hide=undefined
     this.feedback.classList.remove('visible')
   }
-  tick(time:number){if(this.until&&time>=this.until)this.dismissSize()}
   get size(){return this.widths.get(this.selected)??this.v[widthKey(this.selected)]}
   // The dial is calibrated at the displayed 100%. Store the converted width
   // with the stroke so replay on another screen uses the original geometry.

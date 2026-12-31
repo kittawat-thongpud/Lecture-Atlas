@@ -101,7 +101,7 @@ export class Selection implements ToolRoute {
    if(this.path.length)this.cancel();else this.clear()
   },{signal,capture:true})
   window.addEventListener('blur',()=>{if(this.path.length)this.cancel()},{signal})
-  v.services.frames.listen(v.scope,()=>{
+  v.services.frames.observe(v.scope,()=>{
    if(v.tools.route!==this)return
    if(this.pending){
     const e=this.pending;this.pending=undefined
@@ -195,7 +195,7 @@ export class Selection implements ToolRoute {
  move(e:PointerEvent){
   if(e.pointerId!==this.pointer)return
   if(this.mode==='lasso'&&this.path.length<cfg['runtime.limits.maxIterations'])add(this.path,this.pos(e))
-  this.pending=e
+  this.pending=e;this.v.services.frames.request()
  }
  private render(e:PointerEvent){
   const p=this.pos(e),q=this.path[ZERO]!,b=this.initial

@@ -1,8 +1,8 @@
 {
   "product": "Lecture Atlas",
   "codename": "Prometheus",
-  "version": "1.2.0-dev.13",
-  "buildSerial": 77,
+  "version": "1.2.0-dev.14",
+  "buildSerial": 78,
   "formats": {
     "storage": 2,
     "backup": 3,

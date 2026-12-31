@@ -58,9 +58,9 @@ export function turnInk(parent:HTMLElement,view:Studio,page:Page,where:Location)
  }
  try{
   parent.append(canvas)
-  stop=services.frames.listen(services.root,()=>{try{present()}catch{close()}})
+  stop=services.frames.observe(services.root,()=>{try{present()}catch{close()}})
  }catch{close();return}
- return {close,active:()=>!closed&&active!==undefined,feed:(e:PointerEvent)=>{
+ return {close,feed:(e:PointerEvent)=>{
   if(closed||e.pointerType!=='pen')return
   try{
    if(e.type==='pointerdown'&&active===undefined){
@@ -72,6 +72,9 @@ export function turnInk(parent:HTMLElement,view:Studio,page:Page,where:Location)
     lines.pop()?.cancel();active=undefined;dirty=true;present();return
    }
    feed(lines.at(-ONE)!,e);dirty=true
+   // Submit the contact point before the outgoing sheet starts a snapshot.
+   if(e.type==='pointerdown')present()
+   else services.frames.request()
    if(e.type==='pointerup')active=undefined
   }catch{close()} // The buffered input remains authoritative even under memory pressure.
  }}

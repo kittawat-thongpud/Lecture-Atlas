@@ -8,6 +8,7 @@ import {PluginSettings} from './plugin-settings.js'
 import {mount} from './view.js'
 
 export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:readonly Bundle[]=[],opts?:{
+  backing?:import('./surfaces.js').InkBacking|undefined
   application?:import('./application.js').Application
   page:string;key:string;size:{width:number;height:number};setup:ReturnType<typeof native>
   ready:(view:Awaited<ReturnType<typeof mount>>)=>void;fail:(e:unknown)=>void
@@ -17,7 +18,7 @@ export async function boot(doc:Document,host:Window,openPdf:OpenPdf,bundles:read
   const db=preferenceStore(host.indexedDB,address.workspace,address.doc)
   const data=await db.load()
   const reader=reading(doc,host,openPdf,now,setup.savePng,opts?.key)
-  let view=await mount(doc,host,{address,...(opts?{size:opts.size,fail:opts.fail,...(opts.application?{application:opts.application}:{})}:{}),config:data.layers,commit:reader.commit,moved:reader.moved})
+  let view=await mount(doc,host,{address,...(opts?{size:opts.size,fail:opts.fail,...(opts.backing?{backing:opts.backing}:{}),...(opts.application?{application:opts.application}:{})}:{}),config:data.layers,commit:reader.commit,moved:reader.moved})
   let openTools=await reader.attach(view,!!opts)
   const model=new ComposerModel(view.context,data,now)
   doc.body.append(doc.querySelector<HTMLTemplateElement>('#settings')!.content.cloneNode(true))

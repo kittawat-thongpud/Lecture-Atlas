@@ -1,4 +1,5 @@
 import {poster,strip} from './cards.js'
+import type {PageWindow} from './page-window.js'
 import {ONE,ZERO,TWO,HALF,TURN_DEG,RIGHT_DEG,defaults as cfg} from '../../L1/generated/registry.js'
 import {Shelf,each,uuid,type Item,type Page} from '../../L4/library/catalog.js'
 import {demand} from '../../L1/storage/db.js'
@@ -11,10 +12,8 @@ export function make(kind:string,value='',x=ZERO as number,y=ZERO as number):Ite
  return {id:uuid(),kind,value,x,y,w,h:kind==='Text'||kind==='Equation'?cfg['ui.ux.touchTargetPx']*TWO:w*HALF,
   angle:ZERO,color:cfg['ui.theme.swatch2'],size:kind==='Text'||kind==='Equation'?cfg['tools.text.sizePt']*TWO:cfg['tools.ink.width']*TWO}
 }
-export async function image(blob:Blob){
- const img=new Image(),url=URL.createObjectURL(blob)
- try{img.src=url;await img.decode();return img}finally{URL.revokeObjectURL(url)}
-}
+import {image} from './raster.js'
+export {image} from './raster.js'
 function text(ctx:CanvasRenderingContext2D,o:Item){
  const align=o.align==='right'?'right':o.align==='center'?'center':'left',x=align==='center'?o.w*HALF:align==='left'?ZERO:o.w
  ctx.fillStyle=o.color;ctx.textAlign=align;ctx.textBaseline='top'
@@ -67,7 +66,7 @@ async function formula(value:string){
 export class Artwork{
  readonly layer=document.createElement('canvas')
  readonly bg=document.createElement('canvas')
- private images=new Map<string,HTMLImageElement>()
+ private images=new Map<string,HTMLImageElement|ImageBitmap>()
  private live=new Map<string,HTMLImageElement>()
  private observer=new IntersectionObserver(rows=>each(rows,r=>{
   const img=r.target as HTMLImageElement
@@ -80,7 +79,6 @@ export class Artwork{
   }
   else img.removeAttribute('src')
  }))
- private urls=new Map<string,string>()
  private postersOnly=false
  private updatePosters(){
   // The backing canvas still supplies snapshots, exports and PDF art. Avoid
@@ -91,15 +89,15 @@ export class Artwork{
   })
   this.layer.style.visibility=ready?'hidden':''
  }
- constructor(readonly lib:Shelf,readonly view:Studio,readonly p:Page){
+ constructor(readonly lib:Shelf,readonly view:Studio,readonly p:Page,private cache:PageWindow){
   const paper=view.root.querySelector('.paper')!
   each([this.bg,this.layer],c=>{c.width=p.w;c.height=p.h})
   this.bg.className='stationery';paper.prepend(this.bg)
   this.layer.className='artwork';paper.append(this.layer)
   view.scope.own(()=>{
    this.observer.disconnect()
-   each(Array.from(this.urls.values()),u=>URL.revokeObjectURL(u))
-   this.urls.clear();this.live.clear();this.images.clear()
+   each(Array.from(this.live.values()),el=>el.removeAttribute('src'))
+   this.live.clear();this.images.clear()
   })
  }
  async background(){
@@ -107,7 +105,7 @@ export class Artwork{
   if(!p.background&&p.rule==='Plain'){this.bg.style.visibility='hidden';return}
   const ctx=this.bg.getContext('2d')!
   if(p.background){
-   const img=await image((await this.lib.blob(p.background))!)
+   const img=(await this.cache.picture(p,p.background))!.img
    const scale=p.fit==='cover'?Math.max(p.w/img.width,p.h/img.height):Math.min(p.w/img.width,p.h/img.height)
    const w=img.width*scale,h=img.height*scale,ax=p.anchor?.includes('left')?ZERO:p.anchor?.includes('right')?ONE:HALF,ay=p.anchor?.includes('top')?ZERO:p.anchor?.includes('bottom')?ONE:HALF
    if(p.fit==='repeat'){ctx.fillStyle=ctx.createPattern(img,'repeat')!;ctx.fillRect(ZERO,ZERO,p.w,p.h)}
@@ -128,7 +126,7 @@ export class Artwork{
   const old=this.live.get(o.id)
   if(old){
    old.remove();this.observer.unobserve(old);this.live.delete(o.id)
-   URL.revokeObjectURL(this.urls.get(o.id)!);this.urls.delete(o.id)
+   old.removeAttribute('src')
   }
   if(o.kind==='Equation'){
    try{this.images.set(o.id,await formula(o.value))}catch{/* Invalid formula remains editable as text. */}
@@ -142,13 +140,13 @@ export class Artwork{
     this.images.set(o.id,await strip(this.lib,o,image));return
    }
    const src=ref&&!ref.trash?'preview/'+this.lib.pageOf(ref,o.page).id:o.url
-   const blob=src&&await this.lib.blob(src)
-   if(blob){
-    const img=await image(blob)
+   const picture=src&&(ref?await this.lib.blob(src).then(async blob=>blob&&{blob,img:await image(blob)}):await this.cache.picture(this.p,src))
+   if(picture&&!this.view.scope.signal.aborted){
+    const {blob,img}=picture
     this.images.set(o.id,img)
-    if(blob.type==='image/gif'&&o.kind==='Image'&&!this.view.scope.signal.aborted){
-     const el=new Image(),url=URL.createObjectURL(blob)
-     this.urls.set(o.id,url);this.live.set(o.id,el)
+    if(blob.type==='image/gif'&&o.kind==='Image'&&o.url){
+     const el=new Image(),url=this.cache.motion(this.p,o.url,blob)
+     this.live.set(o.id,el)
      el.onload=el.onerror=()=>this.updatePosters()
      el.dataset.src=url;el.className='animated';this.layer.parentElement?.append(el)
      this.observer.observe(el)

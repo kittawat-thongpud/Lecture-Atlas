@@ -4,6 +4,7 @@ const {current,start,out}=require('./paired-ink.cjs')
 const {chromium}=require('playwright')
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 const label=process.env.LABEL||'current',rounds=Number(process.env.ROUNDS||8)
+const withGif=process.env.SCENE==='brush-gif'
 const dpr=Number(process.env.DPR||1)
 const pct=(xs,q)=>+xs.toSorted((a,b)=>a-b)[Math.ceil(xs.length*q)-1].toFixed(3)
 function summarize(rows){
@@ -38,7 +39,20 @@ async function check(){
    }
   })
   await p.goto(url)
-  await action('new');await action('create','Canvas');await click('#panel .primary');await action('pageAdd')
+  const addMotion=async()=>{
+   if(!withGif)return
+   const {gif}=require(path.resolve(process.env.LEG||'../atlas-legacy','tests/jitter/gif-fixture.cjs'))
+   for(let i=0;i<2;i++){
+    await action('insert');await action('image')
+    const chooser=p.waitForEvent('filechooser')
+    await action('device')
+    await (await chooser).setFiles({name:'motion.gif',mimeType:'image/gif',buffer:gif(480,288)})
+    await q('.animated[src]').nth(i).waitFor()
+    await p.keyboard.press('Escape')
+   }
+  }
+  await action('new');await action('create','Canvas');await click('#panel .primary')
+  await addMotion();await action('pageAdd');await addMotion()
   await q('.pageBar [aria-label="2 / 2"]').waitFor()
   await click('.dock [data-tool=brush]')
   const samples={single:[],continuous:[],twoVisible:[],otherPage:[]}
@@ -87,9 +101,24 @@ async function check(){
   await p.waitForTimeout(400)
   const split=(await q('.studio .paper').boundingBox()).y
   for(let i=0;i<rounds;i++)samples.twoVisible.push(await stroke(493,i))
+  await p.evaluate(async()=>{
+   const {Shelf}=await import('/L4/library/catalog.js'),read=Shelf.prototype.blob
+   window.readMotion=0
+   Shelf.prototype.blob=async function(key){
+    const b=await read.call(this,key)
+    if(b?.type==='image/gif')window.readMotion++
+    return b
+   }
+  })
   for(let i=0;i<rounds;i++){
    samples.otherPage.push(await stroke(split+(i%2?90:-98),i,true))
    await q('.pageBar [aria-label="'+(i%2?2:1)+' / 2"]').waitFor()
+  }
+  if(withGif){
+   await q('.animated[src]').first().waitFor()
+   const reads=await p.evaluate(()=>window.readMotion)
+   console.log('GIF reads during turns',reads)
+   if(!process.env.SITE)assert.equal(reads,0)
   }
   assert.deepEqual(errors,[])
   assert.equal(await q('#panel[open]').count(),0)

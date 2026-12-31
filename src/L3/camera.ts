@@ -39,6 +39,7 @@ export class Camera {
   fling(vx:number,vy:number){
     this.vx=this.v['input.gestures.inertia']?vx:ZERO;this.vy=this.v['input.gestures.inertia']?vy:ZERO
   }
+  resume(now:number){this.last=now}
   step(now:number){
     const elapsed=Math.max(ZERO,now-this.last);this.last=now
     const d=Math.max(ONE,this.v['ui.motion.durationMs']*this.v['ui.motion.durationMultiplier'])

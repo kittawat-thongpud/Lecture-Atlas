@@ -32,10 +32,10 @@ export class Objects{
  private readonly p
  private readonly d
  private changed=false
- private checkpoint=''
- constructor(private lib:Shelf,private v:Studio,private form:Form,private fail:Report,private tell:(s:string)=>void){
+
+ constructor(private lib:Shelf,private v:Studio,private form:Form,private fail:Report,private tell:(s:string)=>void,private cache:import('./page-window.js').PageWindow){
   const {d,p}=lib.current();this.p=p;this.d=d
-  this.art=new Artwork(lib,v,p)
+  this.art=new Artwork(lib,v,p,cache)
   this.sel=new Selection(v,()=>p.items,new TransformPreview(v,this.art,fail),(e,x,y)=>this.adjust(e,x,y),fail,(o,next)=>{this.remember();Object.assign(o,next);this.sel.update();void this.save().catch(fail)})
  }
  private async load(){
@@ -58,6 +58,7 @@ export class Objects{
   this.changed=true
  }
  private async save(){
+  this.changed=true
   this.art.paint()
   this.d.modified=Date.now()
   await this.lib.save()
@@ -82,25 +83,26 @@ export class Objects{
    })
   }
  }
- async flush(turn?:import('./continuous.js').Continuous){
+ async flush(turn=false){
   const {v}=this
   this.sel.cancelActive()
   await this.loaded()
   if(v.scope.signal.aborted)return
-  const m=v.metrics(),revision=m.revision+'|'+m.edits+'|'+this.d.modified
-  if(revision===this.checkpoint&&!this.changed)return
+  const m=v.metrics(),revision=v.writer?.header.rev??m.revision
+  if(!this.changed&&this.cache.clean(this.p,revision))return
   const snapshot=v.covers.exportPage()
-  const file=await asBlob(snapshot)
-  if(!turn?.capture(snapshot))snapshot.width=ZERO
-  if(v.metrics().commits||v.metrics().edits||this.changed)this.d.modified=Date.now()
-  const media=new Map([['preview/'+this.p.id,file]])
+  if(m.commits||m.edits||this.changed)this.d.modified=Date.now()
+  if(turn&&this.d.type==='Canvas'){
+   this.cache.defer(this.p,revision,snapshot,this.fail);this.changed=false;return
+  }
+  const media=new Map([['preview/'+this.p.id,await asBlob(snapshot)]])
   if(this.d.type==='PDF'){
    const result=await v.ink.send({kind:'region',box:{left:ZERO,top:ZERO,right:this.p.w,bottom:this.p.h}})
    media.set('pdf-ink/'+this.p.id,new Blob([JSON.stringify(splitLines(result.shapes!))]))
    if(this.p.items.length)media.set('pdf-art/'+this.p.id,await asBlob(this.art.layer))
   }
   await this.lib.save(media)
-  this.checkpoint=m.revision+'|'+m.edits+'|'+this.d.modified;this.changed=false
+  this.cache.stored(this.p,revision,snapshot);this.changed=false
  }
  mount(){
   const v=this.v,signal=v.scope.signal

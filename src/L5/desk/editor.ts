@@ -17,8 +17,10 @@ import {appendPdf,duplicate} from './pages.js'
 import type {Ports,Studio,Form,Change,Report} from './ports.js'
 import {pagePicker,pager,menuButtons,optionsMenu,insertMenu} from './menus.js'
 import {pageSettings} from './page-setup.js'
+import {freezeRails,PageWindow} from './page-window.js'
 import {Continuous,type Location} from './continuous.js'
 export class Editor{
+ private readonly cache:PageWindow
  private flow:Continuous|undefined
  private memory:{key:string;tools:ReturnType<Studio['tools']['snapshot']>;select:boolean;zoom:number;reading:boolean;guide:Studio['tools']['guide']}|undefined
  private studio:Awaited<ReturnType<typeof boot>>|undefined
@@ -29,11 +31,11 @@ export class Editor{
  private update:(()=>void)|undefined
  private resumeSlide=''
  private invalidate=false
- constructor(readonly lib:Shelf,readonly setup:ReturnType<typeof native>,readonly ports:Ports,readonly form:Form,readonly editName:(doc:Entry)=>void,readonly warn:Report,readonly tell:(s:string)=>void,private run:(task:()=>Promise<void>)=>Promise<void>){}
+ constructor(readonly lib:Shelf,readonly setup:ReturnType<typeof native>,readonly ports:Ports,readonly form:Form,readonly editName:(doc:Entry)=>void,readonly warn:Report,readonly tell:(s:string)=>void,private run:(task:()=>Promise<void>)=>Promise<void>){this.cache=new PageWindow(lib,ports.openPdf)}
  get view(){return this.studio?.view}
  hasPaper(){return !!this.studio}
  private strip(){
-  return new Continuous(this.lib,(p,where)=>this.turn(p,where),this.run,this.warn)
+  return new Continuous(this.lib,this.cache,(p,where)=>this.turn(p,where),this.run,this.warn)
  }
  async layout(long:boolean){
   const {lib,studio}=this
@@ -44,6 +46,7 @@ export class Editor{
    this.flow.attach(studio.view)
   }else{
    this.flow?.close();this.flow=undefined
+   this.neighbours(studio.view)
    if(studio.view.cam.y>innerHeight||studio.view.cam.y+lib.current().p.h*studio.view.cam.zoom<ZERO)studio.view.reset()
   }
   lib.s.mode=long?'long':'read';t.continuous=long
@@ -58,9 +61,11 @@ export class Editor{
  private async turn(p:Page,where:Location){
   const {lib}=this,{p:prior}=lib.current()
   if(!this.flow||prior===p)return
-  await this.flush(this.flow)
-  const base=await this.base(p)
+  await this.flush(true)
   await this.flow.freeze()
+  const base=await this.base(p)
+  this.cache.park(this.studio!.view.parkInk())
+  this.cache.focus(p)
   const services=this.studio!.view.services
   await services.pageTurn(()=>this.remount(p,where,base,services))
   await lib.save()
@@ -70,7 +75,7 @@ export class Editor{
   const {p}=this.lib.current(),{x,y,zoom}=this.studio.view.cam
   await this.remount(p,{x,y,zoom},await this.base(p))
  }
- private async remount(p:Page,where:Location,base:Awaited<ReturnType<Editor['base']>>,application?:Studio['services']){
+ private async remount(p:Page,where:Location|undefined,base:Awaited<ReturnType<Editor['base']>>,application?:Studio['services']){
   const {t,d}=this.lib.current()
   this.remember()
   await this.studio?.dispose()
@@ -87,11 +92,11 @@ export class Editor{
   const label=document.querySelector('#app header strong,#main .docTitle')
   if(label)label.textContent=d.title
  }
- async flush(turn?:Continuous){
+ async flush(turn=false){
   this.later?.();this.later=undefined
   await this.studio?.drain()
   if(this.update){this.update();await this.lib.save()}
-  if(turn)await turn.waitForPreview()
+  await this.cache.barrier(turn)
   if(this.objects)await this.objects.flush(turn)
  }
  async leave(){
@@ -99,6 +104,7 @@ export class Editor{
   this.remember()
   this.flow?.close();this.flow=undefined
   if(this.studio)await this.studio.dispose()
+  this.cache.close()
   this.objects=undefined;this.studio=undefined
   this.cleanup?.();this.cleanup=undefined;this.update=undefined
  }
@@ -135,16 +141,59 @@ export class Editor{
    this.later?.();this.later=wakeDeadline(cfg['documents.html.previewDelayMs'],()=>{render();save()})
   }
  }
- private async base(p:Page){
-  const file=p.source?await this.lib.blob(p.source):undefined
-  return file?await raster(this.ports.openPdf,file,p.number!,p.w):undefined
+ private base(p:Page){return this.cache.base(p)}
+ private neighbours(view:Studio){
+  const {d,p}=this.lib.current(),index=d.pages.indexOf(p)
+  this.cache.range(index,index,view.snapshot.effective)
+ }
+ private async covered(p:Page,open:()=>Promise<void>){
+  const app=$('app'),cover=document.createElement('div'),root=this.studio?.view.root
+  cover.className='continuous page-curtain';cover.style.backgroundColor=p.paper
+  cover.inert=true;app.before(cover)
+  const rails=root?freezeRails(root,app):undefined
+  app.classList.add('stacked','switching-page','opening-page')
+  void this.cache.show(p,cover).catch(this.warn)
+  try{await open();this.studio?.view.present()}
+  finally{
+   cover.remove();rails?.remove();app.classList.remove('switching-page','opening-page')
+   if(!this.flow)app.classList.remove('stacked')
+  }
+ }
+ private async go(p:Page,single:boolean,insertAfter?:Page){
+  const {lib,studio}=this
+  if(!studio)return
+  if(single&&this.flow)await this.layout(false)
+  if(p===lib.current().p)return
+  const services=studio.view.services
+  await this.covered(p,async()=>{
+   await this.flush(true)
+   const base=await this.base(p)
+   if(insertAfter){
+    const {d}=lib.current(),n=d.pages.indexOf(insertAfter)+ONE
+    this.snapshot(d)
+    d.pages=[...d.pages.slice(ZERO,n),p,...d.pages.slice(n)]
+   }
+   if(this.flow&&insertAfter){
+    this.flow.close()
+    lib.current().t.page=p.id
+    this.flow=this.strip()
+    $('app').classList.add('switching-page')
+   }
+   this.cache.park(studio.view.parkInk())
+   this.cache.focus(p)
+   await services.pageTurn(()=>this.remount(p,undefined,base,services))
+   await lib.save()
+  })
  }
  async show(){
   const {lib}=this,{d,p,t}=lib.current()
   if(d.type==='HTML'||d.type==='Note'){this.writing(d);return}
   $('main').innerHTML=`<div class="editBar">${menuButtons()}</div>${pager(d,p)}<div id="context"></div>`
   if(lib.s.mode==='long'&&d.type!=='Board'){this.flow=this.strip();t.continuous=true}
-  await this.sheet(await this.base(p))
+  this.cache.focus(p)
+  const open=async()=>this.sheet(await this.base(p))
+  if(d.type!=='Board')await this.covered(p,open)
+  else await open()
  }
  private async sheet(base:Awaited<ReturnType<Editor['base']>>,where?:Location,application?:Studio['services']){
   const {lib}=this,{d,p,t}=lib.current(),board=d.type==='Board'
@@ -163,7 +212,7 @@ export class Editor{
     const observer=view.writer.observation
     view.writer.observation=(id,step,rev)=>{observer?.(id,step,rev);if(step==='ack')lib.saved?.()}
    }
-   this.objects=new Objects(lib,view,this.form,this.warn,this.tell)
+   this.objects=new Objects(lib,view,this.form,this.warn,this.tell,this.cache)
    this.objects.mount()
    if(memory){
     view.tools.restore(memory.tools)
@@ -179,11 +228,12 @@ export class Editor{
      view.invalidate()
     }
    }
-   this.flow?.attach(view,where)
+   if(this.flow)this.flow.attach(view,where)
+   else if(!board)this.neighbours(view)
   }
-  this.studio=await boot(document,window,this.ports.openPdf,this.ports.bundles,{...(application?{application}:{}),page:p.inkKey??p.id,key:p.id==='canvas'&&lib.s.groups[ZERO]===lib.g?'local/canvas':'view/'+t.key+'/'+p.id,size:{width:p.w,height:p.h},ready,setup:this.setup,fail:this.warn})
+  this.studio=await boot(document,window,this.ports.openPdf,this.ports.bundles,{backing:this.cache.take(p),...(application?{application}:{}),page:p.inkKey??p.id,key:p.id==='canvas'&&lib.s.groups[ZERO]===lib.g?'local/canvas':'view/'+t.key+'/'+p.id,size:{width:p.w,height:p.h},ready,setup:this.setup,fail:this.warn})
   if(memory?.reading&&d.type==='PDF')await textLayer(lib,p,this.studio.view,this.ports)
-  if(where)await this.objects?.loaded()
+  await this.objects?.loaded()
   // A later settings remount restores its own camera and configuration.
   memory=undefined;where=undefined
  }
@@ -196,7 +246,7 @@ export class Editor{
   const lib=this.lib
   if(a==='references'){await this.links(lib.doc(id)!);return}
   const {d,p,t}=lib.current(),index=d.pages.indexOf(p),pageBy=(key:string)=>lib.pageOf(d,key)
-  const goto=(o:Page,single=false)=>change(()=>{t.page=o.id;if(single||lib.s.mode!=='long'){lib.s.mode='read';t.continuous=false}})
+  const goto=(o:Page,single=false)=>this.go(o,single)
   const pages=()=>pagePicker(lib,!!this.undo.get(d.id)?.length)
   const back=async()=>{
    await change(()=>{
@@ -272,14 +322,11 @@ export class Editor{
     demand(d.pages.length<cfg['storage.import.maxPages'],'Page limit')
     const src=pageBy(id||p.id),o=a==='duplicate'?structuredClone(src):{...page(),w:src.w,h:src.h,paper:src.paper,rule:src.rule}
     if(a==='duplicate'){
+     await this.flush()
      o.id=uuid();delete o.inkKey
      await duplicate(lib,src,o)
     }
-    return change(()=>{
-     this.snapshot(d);const n=d.pages.indexOf(src)+ONE
-     d.pages=[...d.pages.slice(ZERO,n),o,...d.pages.slice(n)]
-     t.page=o.id;if(lib.s.mode!=='long')lib.s.mode='read'
-    })
+    return this.go(o,false,src)
    }
    case 'insert':insertMenu(lib);return
    case 'options':optionsMenu(lib);return

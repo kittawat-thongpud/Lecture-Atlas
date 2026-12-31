@@ -10,6 +10,7 @@ import {limits} from '../L1/generated/extensions.js'
 import {Client} from './transport.js'
 export interface Sheet {width:number;height:number}
 export interface Asset extends Sheet {id:string;data:ArrayBuffer;mime:'image/png'|'image/gif';box:Box}
+export interface InkBacking {under:HTMLCanvasElement;retained:HTMLCanvasElement;ratio:number;revision:number;settings:string}
 export interface Surface {el:HTMLCanvasElement;c:CanvasRenderingContext2D;ratio:number}
 interface Stream {id:string;ring:FrameRing;surface:Surface;bounds:Box;staging:ImageData;direct:boolean}
 export class Surfaces {
@@ -65,19 +66,24 @@ export class Surfaces {
   get leases(){return this.streams.length}
   get busy(){return this.waiting>ZERO}
   get resolution(){return this.ratio}
-  private canvas(id:string,width:number,height:number):Surface{
-    const el=this.parent.ownerDocument.createElement('canvas')
+  detachInk(under:Surface,retained:Surface,revision:number):InkBacking{
+    this.canvases.delete(under.el);this.canvases.delete(retained.el)
+    under.el.remove();retained.el.remove()
+    return {under:under.el,retained:retained.el,ratio:this.ratio,revision,settings:JSON.stringify(this.v)}
+  }
+  private canvas(id:string,width:number,height:number,backing?:HTMLCanvasElement):Surface{
+    const el=backing??this.parent.ownerDocument.createElement('canvas')
     const ticket=this.ledger.reserve(id,++this.layers,width*height*RGBA,'gpu','surface',this.layers)
     this.held.add(ticket)
-    el.width=width;el.height=height;el.dataset.layer=id
+    if(!backing){el.width=width;el.height=height;el.dataset.layer=id}
     this.canvases.add(el)
     this.parent.append(el)
     const c=el.getContext('2d',{alpha:true})!
     return {el,c,ratio:this.ratio}
   }
-  layer(id:string):Surface{
-    const s=this.canvas(id,Math.ceil(this.sheet.width*this.ratio),Math.ceil(this.sheet.height*this.ratio))
-    s.c.scale(this.ratio,this.ratio)
+  layer(id:string,backing?:HTMLCanvasElement):Surface{
+    const s=this.canvas(id,Math.ceil(this.sheet.width*this.ratio),Math.ceil(this.sheet.height*this.ratio),backing)
+    s.c.setTransform(this.ratio,ZERO,ZERO,this.ratio,ZERO,ZERO)
     return s
   }
   scratch(full:Surface,role:'scratch'|'run'='scratch'){
@@ -230,8 +236,9 @@ export class Surfaces {
     visit(Array.from(this.held),validationSlice(this.now),t=>this.ledger.release(t))
     // Board may have moved a GIF to a different parent.
     visit(Array.from(this.canvases),validationSlice(this.now),el=>{
+      el.remove()
       visit(el.getAnimations(),validationSlice(this.now),a=>a.cancel())
-      el.width=ZERO;el.height=ZERO;el.remove()
+      el.width=ZERO;el.height=ZERO
     })
     this.canvases.clear()
     this.held.clear();this.streams=[];this.parent.replaceChildren()

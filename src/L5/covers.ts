@@ -94,11 +94,13 @@ export class Covers {
     out.width=base.width;out.height=base.height
     const ctx=out.getContext('2d')!
     ctx.scale(out.width/width,out.height/height)
-    ctx.fillStyle=doc.defaultView!.getComputedStyle(this.paper).backgroundColor;ctx.fillRect(ZERO,ZERO,width,height)
+    const color=this.paper.style.backgroundColor
+    ctx.fillStyle=color.startsWith('rgb')?color:doc.defaultView!.getComputedStyle(this.paper).backgroundColor
+    ctx.fillRect(ZERO,ZERO,width,height)
     const pct=(text:string,n:number,fallback:number)=>text.endsWith('%')?parseFloat(text)*n/PCT:fallback
     visit(Array.from(this.paper.querySelectorAll('canvas')),validationSlice(this.now),el=>{
       const id=el.dataset.layer??''
-      if(el.hidden||id.startsWith('live')||id==='transient'||id.endsWith('-scratch'))return
+      if(el.hidden||el.classList.contains('stationery')&&el.style.visibility==='hidden'||id.startsWith('live')||id==='transient'||id.endsWith('-scratch'))return
       const s=el.style
       ctx.drawImage(el,pct(s.left,width,ZERO),pct(s.top,height,ZERO),pct(s.width,width,width),pct(s.height,height,height))
     })

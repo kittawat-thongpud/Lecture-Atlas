@@ -43,6 +43,22 @@ test('global frame and worker reservation survives multiple views',()=>{
  frames.listen(one,()=>calls++);frames.listen(two,()=>calls++);assert.equal(requests,1)
  tick(0);assert.equal(calls,2);one.close();tick(1);assert.equal(calls,3);two.close();assert.equal(root.count,0)
 })
+test('demand frames coalesce input, finish finite work and sleep with observers still mounted',()=>{
+ const root=Scope.root(v,now),view=root.child('workspace')
+ let frame,tickets=0,draws=0
+ const port={reserve(fn){frame=fn;return ++tickets},release(){frame=undefined}}
+ const frames=new Frames(new Scheduler(v,now,()=>1,()=>{}),port,root,v,now)
+ frames.observe(view,()=>{if(++draws===1)frames.request()})
+ assert.equal(tickets,0)
+ frames.request();frames.request();assert.equal(tickets,1)
+ frame(10);assert.equal(tickets,2)
+ frame(20);assert.equal(draws,2);assert.equal(frame,undefined);assert(frames.idle)
+ const release=frames.listen(view,()=>{})
+ frame(30);frame(40);assert.equal(draws,4)
+ release();frame(50);assert(frames.idle)
+ frames.request();view.close();assert.equal(frame,undefined);assert.equal(root.count,0)
+ root.close()
+})
 test('backup v3 opaque round trip, hash failure, base v2 and forbidden v2 extension directory',async()=>{
  const doc={doc:'a',records:['a'],extensions:[{provider:'atlas.plugin.tape-tool',id:'x',before:null,after:'payload',fallback:'covered',alt:'test'}]}
  const pack=await packDocument(doc,v,now,crypto.subtle)

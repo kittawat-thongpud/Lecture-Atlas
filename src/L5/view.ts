@@ -25,6 +25,7 @@ interface Options {
   application?:Application
   address?:Address
   size?:Sheet
+  backing?:import('./surfaces.js').InkBacking
   refresh?:number
   android?:boolean
   config?:Patch[]
@@ -56,9 +57,9 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     const focus=doc.activeElement
     if(focus instanceof HTMLElement&&root.contains(focus))focus.blur()
     root.querySelector<HTMLDialogElement>('dialog[open]')?.close()
+    root.remove()
     visit(root.getAnimations({subtree:true}),validationSlice(now),animation=>animation.cancel())
     root.replaceChildren()
-    root.remove()
   })
   const fail=(e:unknown)=>{
     if(!signal.aborted){
@@ -81,11 +82,16 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     const hz=options.refresh??DEFAULT_HZ
     const surfaces=new Surfaces(v,now,paper,size,ledger,scope,ink,media,
       fit()*Math.min(host.devicePixelRatio,v['render.pipeline.dprCeiling']),fail)
-    const under=surfaces.layer('highlight'),liveMarker=surfaces.layer('live-highlight')
     const recovered=options.address?await CanvasStore.attach(options.address,v,now,host,ink,signal,fail,services.storage(v)):undefined
     const writer=recovered?.store
+    // Never trust pixels for history. Reopen the authoritative writer first.
+    const b=options.backing
+    const reuse=b&&b.revision===writer?.header.rev&&b.ratio===surfaces.resolution&&
+      b.under.width===Math.ceil(width*b.ratio)&&b.under.height===Math.ceil(height*b.ratio)&&
+      b.settings===JSON.stringify(v)&&!b.under.getContext('2d')?.isContextLost?.()&&!b.retained.getContext('2d')?.isContextLost?.()?b:undefined
+    const under=surfaces.layer('highlight',reuse?.under),liveMarker=surfaces.layer('live-highlight')
     const base=options.initialize?await options.initialize({ink,surfaces,under,v}):recovered?.serial??ZERO
-    const retained=surfaces.layer('committed'),live=surfaces.layer('live')
+    const retained=surfaces.layer('committed',reuse?.retained),live=surfaces.layer('live')
     const covers=new Covers(paper,size,writer,v,now)
     const undo=root.querySelector<HTMLButtonElement>('[data-action=undo]')!
     const redo=root.querySelector<HTMLButtonElement>('[data-action=redo]')!
@@ -95,7 +101,16 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     paper.style.width=width+'px';paper.style.height=height+'px'
     let changed=true,visible:Box={left:ZERO,top:ZERO,right:width,bottom:height}
     const viewport:{constrain?:()=>void;moved?:()=>void}={}
-    const move=()=>{changed=true}
+    let previous=now(),resumed=true
+    const wake=()=>{
+      if(signal.aborted)return
+      if(services.frames.idle){
+        const time=now()
+        if(time-previous>TWO*MS/hz){previous=time;cam.resume(time);resumed=true}
+      }
+      services.frames.request()
+    }
+    const move=()=>{changed=true;wake()}
     const drawView=()=>{
       changed=false
       viewport.constrain?.()
@@ -120,7 +135,7 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       else cam.set(cam.zoom+(b.dataset.scale==='in'?ONE:-ONE)*v['input.gestures.zoomStepPct']*fit()/PCT,center())
       move()
     },{signal}))
-    let revision:number=writer?.header.rev??ZERO,tiling=false,redraw=revision>ZERO,invalid:Box|undefined
+    let revision:number=writer?.header.rev??ZERO,tiling=false,redraw=revision>ZERO&&!reuse,invalid:Box|undefined
     let commits:number=ZERO,hot:number=ZERO,edits:number=ZERO,undos:number=ZERO
     const plane=(marker:boolean):Plane=>({lo:marker?ZERO:ZERO,hi:Number.MAX_SAFE_INTEGER,marker})
     const rebuild=async()=>{
@@ -130,11 +145,11 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       try{
         await surfaces.tiles(under,plane(true),region)
         await surfaces.tiles(retained,plane(false),region)
-      }catch(e){fail(e)}finally{tiling=false}
+      }catch(e){fail(e)}finally{tiling=false;wake()}
     }
     const invalidate=(box:Box)=>{
       invalid=redraw?(invalid?union(invalid,box):undefined):box
-      redraw=true
+      redraw=true;wake()
     }
     const edited=(kind:string,r:Result)=>{
       if(signal.aborted)return
@@ -218,11 +233,10 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       b.addEventListener('click',()=>{void history(b.dataset.action==='undo'?'undo':'redo')},{signal})
     })
     const timeline=new MediaTimeline(v,hz,snapshot.epoch,t=>surfaces.present(t,visible))
-    let previous=now()
     const render=(tick:number)=>{
       const time=now(),dt=time-previous;previous=time
-      tools.tick(time)
-      if(cam.step(time)||changed)drawView()
+      const moving=cam.step(time)
+      if(moving||changed)drawView()
       present()
       const down=active(),elapsed=hot;hot=ZERO
       if(redraw&&!ink.depth)void rebuild()
@@ -231,11 +245,21 @@ export async function mount(doc:Document,host:Window,options:Options={}){
         missedSlots:null,onTimeUnfinished:false,activeLeaseCount:surfaces.activeLeases,nativeFps:MS})
       surfaces.motion(state.fps)
       if(writer)writer.overrun=state.policyState==='soft'||state.policyState==='hard'
-      services.trace.frame(snapshot.epoch,time,now(),doc.hidden||dt<=ZERO,state.callbackLate)
+      services.trace.frame(snapshot.epoch,time,now(),resumed||doc.hidden||dt<=ZERO,state.callbackLate)
+      resumed=false
+      if(moving||redraw&&!tiling||surfaces.activeLeases)services.frames.request()
       options.sample?.(time,tick,state,elapsed)
     }
-    services.frames.listen(scope,render)
-    return {viewport,present:()=>{if(changed)drawView();present()},adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
+    if(options.sample||options.initialize)services.frames.listen(scope,render)
+    else{
+      services.frames.observe(scope,render)
+      visit(['pointerdown','pointermove','pointerup','pointercancel','wheel','click','keydown'],validationSlice(now),
+        event=>root.addEventListener(event,wake,{capture:true,passive:true,signal}))
+      host.addEventListener('resize',wake,{signal})
+      wake()
+    }
+    const parkInk=()=>writer?.header.rev&&!tiling&&!redraw&&!signal.aborted?surfaces.detachInk(under,retained,writer.header.rev):undefined
+    return {parkInk,viewport,present:()=>{if(changed)drawView();present()},adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
       metrics:()=>({commits,edits,undos,revision,leases:surfaces.leases,frames:surfaces.frames,peak:ledger.peak,
         queue:ink.depth+Number(tiling)+Number(redraw)+Number(eraser.busy),resources:scope.count,closed:signal.aborted})}
   }catch(e){close();throw e}

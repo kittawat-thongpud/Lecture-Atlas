@@ -24,7 +24,7 @@ export class TransformPreview {
  private lift:{node:Element;box:Box;position:(d:Transform)=>void}|undefined
  private releasing=false
  constructor(private v:Studio,private art:Artwork,private fail:Report){
-  v.services.frames.listen(v.scope,()=>{
+  v.services.frames.observe(v.scope,()=>{
    if(this.releasing&&!v.renderPending())this.release()
   })
  }
@@ -73,7 +73,7 @@ export class TransformPreview {
  }
  committed(){
   this.dirty=undefined
-  if(this.lift)this.releasing=true
+  if(this.lift){this.releasing=true;this.v.services.frames.request()}
  }
  restore(){
   if(this.dirty)this.art.paint()

@@ -156,20 +156,33 @@ export class Frames {
   private release:(()=>void)|undefined
   private list:readonly ((t:number)=>void)[]=[]
   constructor(readonly service:Scheduler,private readonly port:FramePort,private readonly root:Scope,private readonly v:Values,private readonly clock:Clock){}
-  listen(scope:Scope,cb:(t:number)=>void){
+  private recurring:number=ZERO
+  private requested=false
+  get idle(){return !this.release}
+  request(){
+    if(!this.jobs.size||this.root.signal.aborted)return
+    this.requested=true
+    this.release??=this.service.subscribe(this.port,this.root,this.tick)
+  }
+  // Observers share the scheduled tick but never keep the clock running.
+  observe(scope:Scope,cb:(t:number)=>void){return this.listen(scope,cb,true)}
+  listen(scope:Scope,cb:(t:number)=>void,demand=false){
     if(this.jobs.size>=this.v['runtime.limits.maxQueueDepth']||scope.signal.aborted)throw Error('Frame clients full')
     const call=(t:number)=>{if(!scope.signal.aborted&&this.jobs.has(call))cb(t)}
     this.jobs.add(call);this.list=Array.from(this.jobs)
-    this.release??=this.service.subscribe(this.port,this.root,this.tick)
+    if(!demand){this.recurring++;this.request()}
     return scope.own(()=>{
+      if(!demand)this.recurring--
       this.jobs.delete(call);this.list=Array.from(this.jobs)
       if(!this.jobs.size){this.release?.();this.release=undefined}
     })
   }
   private readonly tick=(t:number)=>{
+    this.requested=false
     const current=this.list
     const guard=validationSlice(this.clock)
     for(let i:number=ZERO;i<current.length&&guard.take();i++)current[i]!(t)
+    if(!this.recurring&&!this.requested){this.release?.();this.release=undefined}
   }
 }
 
