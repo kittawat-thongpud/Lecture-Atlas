@@ -47,7 +47,7 @@ export class TransformPreview {
   if(this.releasing)this.release()
   if(!this.lift&&d.width!==undefined){
    this.lift={...lineLayer(shapes[ZERO]!,center(box)),box}
-   this.art.layer.before(this.lift.node)
+   this.v.root.querySelector('[data-layer=live]')!.after(this.lift.node)
    void this.v.selectionMask(d.ids,box).catch(this.fail)
   }
   if(!this.lift){
@@ -60,7 +60,7 @@ export class TransformPreview {
    try{each(shapes,s=>painter.draw(s))}finally{painter.close()}
    canvas.className='lifted-ink'
    Object.assign(canvas.style,{width:w+'px',height:h+'px',left:box.left+'px',top:box.top+'px'})
-   this.art.layer.before(canvas)
+   this.v.root.querySelector('[data-layer=live]')!.after(canvas)
    this.lift={node:canvas,box,position:t=>{
     canvas.style.transform='translate('+t.dx+'px,'+t.dy+'px) rotate('+t.angle+'rad) scale('+t.scale+')'
    }}

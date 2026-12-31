@@ -7,7 +7,7 @@ import {type Tile,raster,type RasterPort} from './tiles.js'
 import {type Sweep} from './geometry.js'
 import {MaskPainter} from './paint.js'
 
-export interface Plane {lo:number;hi:number;marker:boolean}
+export interface Plane {lo:number;hi:number;marker:boolean|'both'}
 export class InkWorker {
   readonly scene:Scene
   private renders:number=ZERO
@@ -30,7 +30,7 @@ export class InkWorker {
     const unique=new Map<number,Chunk>()
     this.scene.search(bounds,r=>{
       const {z,style}=r.stroke
-      if(z>=plane.lo&&z<plane.hi&&plane.marker===(style.tool==='marker'))unique.set(z,r)
+      if(z>=plane.lo&&z<plane.hi&&(plane.marker==='both'||plane.marker===(style.tool==='marker')))unique.set(z,r)
     })
     const count=unique.size
     const passes=ONE+Math.ceil(Math.log2(Math.max(ONE,count)))
@@ -40,7 +40,9 @@ export class InkWorker {
     return order(Array.from(unique.values()),g)
   }
   render(tile:Tile,epoch:number,plane:Plane,lookup?:(id:string)=>Shape|undefined){
-    const runs=this.ordered(tile.region,plane)
+    const runs=plane.marker==='both'
+      ?[...this.ordered(tile.region,{...plane,marker:true}),...this.ordered(tile.region,{...plane,marker:false})]
+      :this.ordered(tile.region,plane)
     raster(this.port,tile,epoch,c=>{
       const g=new Bound(runs.length,this.now()+this.v['runtime.limits.hostTimeoutMs'],this.now)
       const painter=new MaskPainter(c,this.v,this.now)

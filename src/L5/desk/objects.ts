@@ -1,11 +1,11 @@
-import {area,extent,shiftLayer} from './geometry.js'
+import {arrange,inOrder} from './stack.js'
+import {area} from './geometry.js'
 import {PCT,ZERO,ONE,TWO,HALF,defaults as cfg} from '../../L1/generated/registry.js'
 import {Bound} from '../../L1/bounds.js'
 import {wakeDeadline} from '../../L1/scheduler.js'
 import {demand} from '../../L1/storage/db.js'
 import {Shelf,choose,transform,each,clock,add,uuid,type Item} from '../../L4/library/catalog.js'
-import {MaskPainter} from '../../L3/paint.js'
-import {union,type Box} from '../../L3/rtree.js'
+import {union} from '../../L3/rtree.js'
 import type {ToolRoute} from '../controls.js'
 import type {Transform} from '../../L3/edit.js'
 import type {Studio,Form,Report,Change} from './ports.js'
@@ -42,6 +42,7 @@ export class Objects{
  private async load(){
   const g=new Bound(cfg['runtime.limits.maxIterations'],clock()+cfg['workers.ai.ink2TexTimeoutMs'],clock)
   let i:number=ZERO
+  this.art.arrange()
   const items=this.p.items.slice()
   for(;i<items.length&&g.take();i++){
    if(this.v.scope.signal.aborted)return
@@ -65,6 +66,7 @@ export class Objects{
  }
  private async save(){
   this.changed=true
+  this.art.arrange()
   this.art.paint()
   this.d.modified=Date.now()
   await this.lib.save()
@@ -99,7 +101,9 @@ export class Objects{
   const media=new Map([['preview/'+this.p.id,await asBlob(snapshot)]])
   if(this.d.type==='PDF'){
    const result=await v.ink.send({kind:'region',box:{left:ZERO,top:ZERO,right:this.p.w,bottom:this.p.h}})
-   media.set('pdf-ink/'+this.p.id,new Blob([JSON.stringify(splitLines(result.shapes!))]))
+   // PDF annotations always sit above page artwork. Earlier strokes are
+   // already interleaved in pdf-art. Keep only later ink in the annotation list.
+   media.set('pdf-ink/'+this.p.id,new Blob([JSON.stringify(splitLines(choose(result.shapes!,s=>s.source.z>=v.stack.start)))]))
    if(this.p.items.length)media.set('pdf-art/'+this.p.id,await asBlob(this.art.snapshot()))
   }
   await this.lib.save(media)
@@ -184,7 +188,7 @@ export class Objects{
    ?Math.max(ZERO,Math.min(x-size*HALF,max-size)):x-size*HALF
   o.x=place(c.x,o.w,this.p.w);o.y=place(c.y,o.h,this.p.h)
   if(replace.length)await this.v.adjust({ids:replace,remove:true,angle:ZERO,cx:ZERO,cy:ZERO,dx:ZERO,dy:ZERO,scale:ONE})
-  this.remember(!!replace.length);add(this.p.items,o)
+  this.remember(!!replace.length);o.inkBefore=this.v.nextInk();add(this.p.items,o)
   if(o.kind==='Card')add(this.d.slides,o.id)
   await this.art.load(o);this.sel.activate();this.sel.select([o]);await this.save()
  }
@@ -224,8 +228,8 @@ export class Objects{
   if(text)textbar(o,this.v,this.lib,fresh)
  }
  private copyObjects(){
-  const items=structuredClone(this.sel.items)
-  each(this.sel.ink,shape=>{
+  const items:Item[]=[]
+  inOrder(this.sel.items,this.sel.ink,o=>add(items,structuredClone(o)),shape=>{
    const {bounds:b,source}=shape
    const o=make('Path','',b.left,b.top)
    o.w=o.sourceWidth=Math.max(ONE,b.right-b.left)
@@ -251,7 +255,7 @@ export class Objects{
   demand(this.p.items.length+copies.length<=cfg['runtime.limits.maxIterations'],'Page is full')
   this.remember()
   each(copies,o=>{
-   o.id=uuid();o.x+=dx;o.y+=dy
+   o.id=uuid();o.inkBefore=this.v.nextInk();o.x+=dx;o.y+=dy
    if(o.kind==='Card')add(this.d.slides,o.id)
    add(this.p.items,o)
   })
@@ -259,21 +263,7 @@ export class Objects{
  }
  private async crop(){
   await this.ready
-  let b:Box|undefined
-  each(this.sel.items,o=>{
-   const rect=extent(o,o.size*HALF)
-   b=b?union(b,rect):rect
-  })
-  each(this.sel.ink,o=>b=b?union(b,o.bounds):o.bounds)
-  demand(b,'Select objects first')
-  const result=document.createElement('canvas')
-  demand((b.right-b.left)*(b.bottom-b.top)<=cfg['render.media.maxDecodePixels'],'Selection too large')
-  result.width=Math.ceil(b.right-b.left);result.height=Math.ceil(b.bottom-b.top)
-  const ctx=result.getContext('2d')!
-  ctx.translate(-b.left,-b.top)
-  const painter=new MaskPainter(ctx,this.v.snapshot.effective,clock)
-  try{each(this.sel.ink,s=>painter.draw(s))}finally{painter.close()}
-  this.art.paint(ctx,choose(this.p.items,o=>this.sel.items.includes(o)))
+  const result=this.art.crop(this.sel.items,this.sel.ink)
   return asBlob(result)
  }
  async action(a:string,id:string,change:Change){
@@ -302,12 +292,12 @@ export class Objects{
      await this.adjust({...edit,width,opacity,color:field('color')},ONE,ONE)
     });return
    }
-   case 'raise':case 'lower':this.remember();p.items=shiftLayer(p.items,sel.items,a==='raise');await this.save();return
-   case 'delete':return this.adjust({...edit,remove:true},ONE,ONE)
-   case 'front':case 'backward':{
-    this.remember();const others=choose(p.items,x=>!sel.items.includes(x))
-    p.items=a==='front'?[...others,...sel.items]:[...sel.items,...others];await this.save();return
+   case 'raise':case 'lower':case 'front':case 'backward':{
+    this.remember()
+    p.items=arrange(p.items,sel.items,a,this.v.nextInk())
+    await this.save();return
    }
+   case 'delete':return this.adjust({...edit,remove:true},ONE,ONE)
    case 'pasteObjects':return this.pasteObjects()
    case 'copy':{
     this.copyObjects()

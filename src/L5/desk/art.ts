@@ -1,7 +1,12 @@
+import {ArtPlanes} from './art-planes.js'
+import {union,type Box} from '../../L3/rtree.js'
+import type {Shape} from '../../L3/edit.js'
+import {MaskPainter} from '../../L3/paint.js'
+import {cutOf,cutsFor,inOrder} from './stack.js'
 import {poster,strip} from './cards.js'
 import type {PageWindow} from './page-window.js'
 import {ONE,ZERO,TWO,HALF,TURN_DEG,RIGHT_DEG,defaults as cfg} from '../../L1/generated/registry.js'
-import {Shelf,each,uuid,type Item,type Page} from '../../L4/library/catalog.js'
+import {Shelf,each,clock,uuid,type Item,type Page} from '../../L4/library/catalog.js'
 import {demand} from '../../L1/storage/db.js'
 import type {Studio} from './ports.js'
 
@@ -91,8 +96,32 @@ export class Artwork{
   this.paint(undefined,this.displayed)
  }
  private split=false
+ private planes:ArtPlanes
+ arrange(){
+  const next=this.view.nextInk()
+  this.view.stack.arrange(cutsFor(this.p.items,next),next)
+ }
+ crop(items:Item[],ink:Shape[]){
+  let b:Box|undefined
+  each(items,o=>{
+   const rect=extent(o,o.size*HALF)
+   b=b?union(b,rect):rect
+  })
+  each(ink,o=>b=b?union(b,o.bounds):o.bounds)
+  demand(b,'Select objects first')
+  const result=document.createElement('canvas')
+  demand((b.right-b.left)*(b.bottom-b.top)<=cfg['render.media.maxDecodePixels'],'Selection too large')
+  result.width=Math.ceil(b.right-b.left);result.height=Math.ceil(b.bottom-b.top)
+  const ctx=result.getContext('2d')!
+  ctx.translate(-b.left,-b.top)
+  const painter=new MaskPainter(ctx,this.view.snapshot.effective,clock)
+  try{
+   inOrder(items,ink,o=>this.paint(ctx,[o]),s=>painter.draw(s))
+  }finally{painter.close()}
+  return result
+ }
  snapshot(){
-  if(!this.split)return this.layer
+  if(!this.split&&!this.view.stack.start)return this.layer
   const page=document.createElement('canvas')
   page.width=this.p.w;page.height=this.p.h
   this.paint(page.getContext('2d')!)
@@ -102,14 +131,16 @@ export class Artwork{
   const paper=view.root.querySelector('.paper')!
   each([this.bg,this.layer],c=>{c.width=p.w;c.height=p.h})
   this.bg.className='stationery';paper.prepend(this.bg)
-  this.layer.className='artwork';paper.append(this.layer)
+  this.layer.className='artwork'
+  this.planes=new ArtPlanes(this.layer,paper.querySelector('[data-layer=highlight]')!,view.snapshot.effective,view.stack)
+  this.arrange()
   // Exports use the frozen image in document order, including on mixed pages.
   view.covers.artwork={layer:this.layer,draw:ctx=>{
-   if(!this.split)return false
+   if(!this.split&&!view.stack.start)return false
    this.paint(ctx);return true
   }}
   view.scope.own(()=>{
-   this.observer.disconnect()
+   this.observer.disconnect();this.planes.close()
    each(Array.from(this.live.values()),el=>el.removeAttribute('src'))
    this.live.clear();this.images.clear();this.playing.clear();this.displayed=[];delete view.covers.artwork
   })
@@ -169,7 +200,7 @@ export class Artwork{
      el.style.visibility='hidden'
      el.onload=()=>this.play(el,!!el.naturalWidth&&el.hasAttribute('src'))
      el.onerror=()=>this.play(el,false)
-     el.className='animated';this.layer.parentElement?.append(el)
+     el.className='animated';this.planes.anchor.before(el)
      // A still is already available for input, printing and saving. Never
      // hold any of those operations on the animation URL.
      void this.cache.motion(this.p,o.url,blob,this.view.media).then(url=>{
@@ -181,32 +212,24 @@ export class Artwork{
    }
   }
  }
- paint(target?:CanvasRenderingContext2D,items=this.p.items,region?:import('../../L3/rtree.js').Box){
+ paint(target?:CanvasRenderingContext2D,items=this.p.items,region?:Box){
   const c=target??this.layer.getContext('2d')!,d=this.lib.current().d,objects=new Map<string,Item>()
   // Edges, text overflow and imported paths can extend past the object box.
   let clip=!!region&&!d.edges.length
-  if(region){
-   each(items,o=>{if(o.kind==='Text'||o.kind==='Path')clip=false})
-   c.save()
-   if(clip){
-    const x=Math.floor(region.left),y=Math.floor(region.top)
-    c.beginPath();c.rect(x,y,Math.ceil(region.right)-x,Math.ceil(region.bottom)-y);c.clip()
-   }
-  }
-  if(!target)c.clearRect(ZERO,ZERO,this.p.w,this.p.h)
+  if(region)each(items,o=>{if(o.kind==='Text'||o.kind==='Path')clip=false})
   each(items,o=>objects.set(o.id,o))
   if(!target){
    this.displayed=items
-   let moving:number=ZERO
+   const moving=new Map<string,HTMLImageElement>()
    each(Array.from(this.live),([id,node])=>{
     node.hidden=!objects.has(id)
-    if(!node.hidden&&this.playing.has(node))moving++
+    if(!node.hidden&&this.playing.has(node))moving.set(id,node)
    })
-   // A sheet made entirely of playing GIFs can keep its hidden export
-   // bitmap. A visible artwork layer must omit every playing poster.
-   const hidden=!d.edges.length&&moving===items.length
-   this.split=!hidden&&moving>ZERO
+   const hidden=!d.edges.length&&moving.size===items.length
+   this.split=!hidden&&moving.size>ZERO
    this.layer.style.visibility=hidden?'hidden':''
+   if(!region)this.planes.arrange(items,moving,!!d.edges.length)
+   this.planes.begin(clip?region:undefined)
   }
   each(d.edges,([a,b])=>{
    const left=objects.get(a!),right=objects.get(b!)
@@ -214,7 +237,11 @@ export class Artwork{
    c.beginPath();c.strokeStyle=this.lib.s.accent;c.lineWidth=cfg['tools.ink.width']*TWO
    c.moveTo(left.x+left.w*HALF,left.y+left.h*HALF);c.lineTo(right.x+right.w*HALF,right.y+right.h*HALF);c.stroke()
   })
+  let previous:number=ZERO
   each(items,o=>{
+   const c=target??this.planes.context(o.id),cut=cutOf(o)
+   if(target&&items===this.p.items&&cut>previous)this.view.stack.draw(c,cut)
+   previous=cut
    const img=this.images.get(o.id),live=this.live.get(o.id)
    if(clip&&region&&!live){
     const b=extent(o,o.size+TWO)
@@ -245,6 +272,6 @@ export class Artwork{
    else if(o.kind!=='Image')shape(c,o)
    c.restore()
   })
-  if(region)c.restore()
+  if(clip&&!target)this.planes.end()
  }
 }

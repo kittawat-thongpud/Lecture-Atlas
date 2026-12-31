@@ -99,10 +99,4 @@ export function joints(root:HTMLElement,o:Item,create=false){
   b.style.left=p.x*PCT+'%';b.style.top=p.y*PCT+'%'
  })
 }
-export function shiftLayer(items:Item[],selection:Item[],forward:boolean){
- const order=forward?items.slice().reverse():items.slice(),picked=new Set(selection)
- each(order,(item,i)=>{
-  if(i&&picked.has(item)&&!picked.has(order[i-ONE]!)){order[i]=order[i-ONE]!;order[i-ONE]=item}
- })
- return forward?order.reverse():order
-}
+export {shiftLayer} from './stack.js'

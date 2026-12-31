@@ -124,4 +124,5 @@ async function run(){
   console.log('PASS Single and Continuous page reactivation')
  }finally{await browser.close();current.close()}
 }
-run().catch(e=>{console.error(e);process.exitCode=1})
+module.exports={transparentGif}
+if(require.main===module)run().catch(e=>{console.error(e);process.exitCode=1})

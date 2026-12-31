@@ -3,9 +3,9 @@
     "producer": {
       "product": "Lecture Atlas",
       "codename": "Prometheus",
-      "version": "1.2.0-dev.16",
-      "buildSerial": 80,
-      "manifestSha256": "749f3487c9186362eb2370a1e65c920e2f28386a1aead8ff740946ea89ebe843"
+      "version": "1.2.0-dev.17",
+      "buildSerial": 81,
+      "manifestSha256": "a6cc668862be1e6d6a9576e75c4ef07555aa7962e829d55b8bec346727283101"
     },
     "format": 3
   },
@@ -13,9 +13,9 @@
     "producer": {
       "product": "Lecture Atlas",
       "codename": "Prometheus",
-      "version": "1.2.0-dev.16",
-      "buildSerial": 80,
-      "manifestSha256": "749f3487c9186362eb2370a1e65c920e2f28386a1aead8ff740946ea89ebe843"
+      "version": "1.2.0-dev.17",
+      "buildSerial": 81,
+      "manifestSha256": "a6cc668862be1e6d6a9576e75c4ef07555aa7962e829d55b8bec346727283101"
     },
     "format": 1
   },
@@ -23,9 +23,9 @@
     "producer": {
       "product": "Lecture Atlas",
       "codename": "Prometheus",
-      "version": "1.2.0-dev.16",
-      "buildSerial": 80,
-      "manifestSha256": "749f3487c9186362eb2370a1e65c920e2f28386a1aead8ff740946ea89ebe843"
+      "version": "1.2.0-dev.17",
+      "buildSerial": 81,
+      "manifestSha256": "a6cc668862be1e6d6a9576e75c4ef07555aa7962e829d55b8bec346727283101"
     },
     "format": 2
   },
@@ -33,9 +33,9 @@
     "producer": {
       "product": "Lecture Atlas",
       "codename": "Prometheus",
-      "version": "1.2.0-dev.16",
-      "buildSerial": 80,
-      "manifestSha256": "749f3487c9186362eb2370a1e65c920e2f28386a1aead8ff740946ea89ebe843"
+      "version": "1.2.0-dev.17",
+      "buildSerial": 81,
+      "manifestSha256": "a6cc668862be1e6d6a9576e75c4ef07555aa7962e829d55b8bec346727283101"
     },
     "format": 1
   },
@@ -43,9 +43,9 @@
     "producer": {
       "product": "Lecture Atlas",
       "codename": "Prometheus",
-      "version": "1.2.0-dev.16",
-      "buildSerial": 80,
-      "manifestSha256": "749f3487c9186362eb2370a1e65c920e2f28386a1aead8ff740946ea89ebe843"
+      "version": "1.2.0-dev.17",
+      "buildSerial": 81,
+      "manifestSha256": "a6cc668862be1e6d6a9576e75c4ef07555aa7962e829d55b8bec346727283101"
     },
     "format": 1
   },
@@ -53,9 +53,9 @@
     "producer": {
       "product": "Lecture Atlas",
       "codename": "Prometheus",
-      "version": "1.2.0-dev.16",
-      "buildSerial": 80,
-      "manifestSha256": "749f3487c9186362eb2370a1e65c920e2f28386a1aead8ff740946ea89ebe843"
+      "version": "1.2.0-dev.17",
+      "buildSerial": 81,
+      "manifestSha256": "a6cc668862be1e6d6a9576e75c4ef07555aa7962e829d55b8bec346727283101"
     },
     "format": 1
   }

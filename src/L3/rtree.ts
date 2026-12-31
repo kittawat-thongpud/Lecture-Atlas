@@ -157,11 +157,11 @@ export class RTree {
     return bounds
   }
 }
-export function order(items:Chunk[],g:Bound){
+export function order<T extends Pick<Chunk,'stroke'|'start'>>(items:T[],g:Bound){
   const n=items.length
   if(n<TWO)return items
   // A stable bottom-up merge avoids recursion and preserves z across cursor pages.
-  let from=items,to=new Array<Chunk>(n),width:number=ONE,i:number=ZERO
+  let from=items,to=new Array<T>(n),width:number=ONE,i:number=ZERO
   const levels=Math.ceil(Math.log2(n))
   for(;i<levels&&g.take();i++){
     let left:number=ZERO,right=width,base:number=ZERO,j:number=ZERO

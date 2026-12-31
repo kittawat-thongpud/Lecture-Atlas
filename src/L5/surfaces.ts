@@ -10,7 +10,8 @@ import {limits} from '../L1/generated/extensions.js'
 import {Client} from './transport.js'
 export interface Sheet {width:number;height:number}
 export interface Asset extends Sheet {id:string;data:ArrayBuffer;mime:'image/png'|'image/gif';box:Box}
-export interface InkBacking {resume?:import('./history.js').Resume;under:HTMLCanvasElement;retained:HTMLCanvasElement;ratio:number;revision:number;settings:string}
+export interface FrozenInk {lo:number;hi:number;ratio:number;el:HTMLCanvasElement}
+export interface InkBacking {runs?:FrozenInk[];resume?:import('./history.js').Resume;under:HTMLCanvasElement;retained:HTMLCanvasElement;ratio:number;revision:number;settings:string}
 export interface Surface {el:HTMLCanvasElement;c:CanvasRenderingContext2D;ratio:number}
 interface Stream {id:string;ring:FrameRing;surface:Surface;bounds:Box;staging:ImageData;direct:boolean}
 export class Surfaces {

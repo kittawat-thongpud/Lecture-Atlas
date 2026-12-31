@@ -22,6 +22,8 @@ export function add<T>(xs:T[],x:T,limit:number=cfg['runtime.limits.maxIterations
 export type Kind='Canvas'|'PDF'|'Board'|'HTML'|'Note'|'Folder'
 export type Mode='library'|'fav'|'trash'|'closed'|'recent'|'overview'|'pages'|'read'|'long'
 export interface Item {
+ /** Exclusive cutoff in the page's ink sequence. Older documents default to the paper side. */
+ inkBefore?:number
  id:string;kind:string;x:number;y:number;w:number;h:number;angle:number;color:string;size:number;value:string
  opacity?:number;nodes?:{x:number;y:number}[];tag?:string;url?:string;page?:string;display?:string;underline?:boolean;italic?:boolean;align?:string;font?:string;to?:string;path?:string;sourceWidth?:number;sourceHeight?:number
 }

@@ -11,6 +11,7 @@ import type {Studio,Report} from './ports.js'
 
 import {project,type TransformPreview} from './transform.js'
 import {lineControls} from './line-edit.js'
+import {cutOf,inOrder} from './stack.js'
 import {area,center,extent,nodes,reshape,joints,drawPolygon} from './geometry.js'
 
 function hit(o:Item,p:Point,tolerance:number,ctx?:CanvasRenderingContext2D){
@@ -286,7 +287,7 @@ export class Selection implements ToolRoute {
   }else{
    const hold=e.pointerType!=='mouse'&&e.timeStamp-this.started>=this.v.snapshot.effective['input.gestures.holdMs']&&
     Math.hypot(this.pos(e).x-q.x,this.pos(e).y-q.y)<=this.tolerance
-   if(this.mode==='lasso')void this.pick(path).then(()=>{if(hold)this.menu()}).catch(this.fail)
+   if(this.mode==='lasso'||this.direct&&this.single&&cutOf(this.single)<this.v.nextInk())void this.pick(path).then(()=>{if(hold)this.menu()}).catch(this.fail)
    else if(hold)this.menu()
    else if(!this.direct&&this.mode==='move'&&this.single&&['Text','Equation'].includes(this.single.kind))$('context').querySelector<HTMLButtonElement>('[data-do=quickEdit]')?.click()
   }
@@ -299,7 +300,8 @@ export class Selection implements ToolRoute {
   const tap=Math.hypot(b.right-b.left,b.bottom-b.top)<tolerance
   const inside=(p:Point)=>tap?Math.hypot(p.x-q.x,p.y-q.y)<=tolerance:ctx.isPointInPath(loop,p.x,p.y)
   const items=choose(this.source(),o=>tap?hit(o,q,tolerance,this.hitCanvas):inside(center(area(o))))
-  if(tap&&items.length){this.select([items.at(-ONE)!]);return}
+  const front=tap?items.at(-ONE):undefined
+  if(front&&cutOf(front)>=this.v.nextInk()){this.select([front]);return}
   const ink=(await this.v.ink.send({kind:'region',box:tap?box(q,q,tolerance):b})).shapes??[]
   if(g!==this.generation||this.v.scope.signal.aborted)return
   const matches=choose(ink,s=>{
@@ -315,6 +317,11 @@ export class Selection implements ToolRoute {
    })
    return yes
   })
-  if(g===this.generation&&!this.v.scope.signal.aborted)this.select(items,tap?matches.slice(-ONE):matches)
+  if(g!==this.generation||this.v.scope.signal.aborted)return
+  if(!tap){this.select(items,matches);return}
+  let selected:Shape|undefined
+  inOrder(items,matches,()=>{selected=undefined},s=>{selected=s})
+  if(selected)this.select([],[selected])
+  else this.select(front?[front]:[])
  }
 }

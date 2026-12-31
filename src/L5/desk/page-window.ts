@@ -25,6 +25,12 @@ type Slot={
 type Source={id:string;pdf:ReturnType<OpenPdf>}
 const pixels=(p:{width:number;height:number})=>p.width*p.height*RGBA
 
+function inkBytes(b:InkBacking){
+ let bytes=pixels(b.under)+pixels(b.retained)
+ each(b.runs??[],r=>{bytes+=pixels(r.el)})
+ return bytes
+}
+
 // One window per open document. A page owns its backing, not the transient
 // element displaying it. The only writer remains the active editor.
 export class PageWindow{
@@ -43,7 +49,7 @@ export class PageWindow{
    app.discardIdle();return
   }
   each(Array.from(kept),([p,b])=>{
-   const s=this.get(p);s.ink=b;s.bytes=pixels(b.under)+pixels(b.retained)
+   const s=this.get(p);s.ink=b;s.bytes=inkBytes(b)
   })
   this.trim()
   this.suspended={doc,app}
@@ -79,7 +85,7 @@ export class PageWindow{
  private releaseSlot(s:Slot){
   each(Array.from(s.urls.values()),revoke)
   s.urls.clear()
-  if(s.ink){s.ink.under.width=ZERO;s.ink.retained.width=ZERO}
+  if(s.ink){s.ink.under.width=ZERO;s.ink.retained.width=ZERO;each(s.ink.runs??[],r=>{r.el.width=ZERO})}
  }
  motion(p:Page,key:string,blob:Blob,media:import('../transport.js').Client){
   const {urls}=this.get(p),last=urls.get(key),owner=media.sourceOwner
@@ -107,11 +113,11 @@ export class PageWindow{
  park(ink?:InkBacking){
   if(!ink||!this.active)return
   const s=this.get(this.active)
-  s.ink=ink;s.bytes+=pixels(ink.under)+pixels(ink.retained)
+  s.ink=ink;s.bytes+=inkBytes(ink)
  }
  take(p:Page){
   const s=this.get(p),b=s.ink
-  if(b){delete s.ink;s.bytes-=pixels(b.under)+pixels(b.retained)}
+  if(b){delete s.ink;s.bytes-=inkBytes(b)}
   return b
  }
  private stop:(()=>void)|undefined

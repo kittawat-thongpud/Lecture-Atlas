@@ -13,6 +13,7 @@ import {CanvasStore,type Address} from './canvas-store.js'
 import {Covers} from './covers.js'
 import {Surfaces,type Surface,type Sheet} from './surfaces.js'
 import {Tools} from './controls.js'
+import {InkStack,runsIntact} from './ink-stack.js'
 import {LivePlane} from './live-plane.js'
 import {LiveEraser} from './live-eraser.js'
 import {connect} from './input.js'
@@ -95,7 +96,7 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     // Never trust pixels for history. Reopen the authoritative writer first.
     const reuse=b&&(!b.resume||recovered?.resumed)&&b.revision===writer?.header.rev&&b.ratio===surfaces.resolution&&
       b.under.width===Math.ceil(width*b.ratio)&&b.under.height===Math.ceil(height*b.ratio)&&
-      b.settings===JSON.stringify(v)&&!b.under.getContext('2d')?.isContextLost?.()&&!b.retained.getContext('2d')?.isContextLost?.()?b:undefined
+      b.settings===JSON.stringify(v)&&runsIntact(b.runs,now)&&!b.under.getContext('2d')?.isContextLost?.()&&!b.retained.getContext('2d')?.isContextLost?.()?b:undefined
     const under=surfaces.layer('highlight',reuse?.under),liveMarker=surfaces.layer('live-highlight')
     const base=options.initialize?await options.initialize({ink,surfaces,under,v}):recovered?.serial??ZERO
     const retained=surfaces.layer('committed',reuse?.retained),live=surfaces.layer('live')
@@ -144,7 +145,11 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     },{signal}))
     let revision:number=writer?.header.rev??ZERO,tiling=false,redraw=revision>ZERO&&!reuse,invalid:Box|undefined
     let commits:number=ZERO,hot:number=ZERO,edits:number=ZERO,undos:number=ZERO
-    const plane=(marker:boolean):Plane=>({lo:marker?ZERO:ZERO,hi:Number.MAX_SAFE_INTEGER,marker})
+    let nextInk=base
+    const stack=new InkStack(v,now,scope,surfaces,under,retained,()=>{
+      invalid=undefined;redraw=true;wake()
+    },()=>!tiling&&!redraw,reuse?.runs)
+    const plane=(marker:boolean):Plane=>({lo:stack.start,hi:Number.MAX_SAFE_INTEGER,marker})
     let rendering:Promise<void>|undefined
     const rebuild=()=>{
       if(tiling||!redraw||signal.aborted)return rendering
@@ -154,9 +159,10 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       tiling=true;redraw=false
       const region=invalid;invalid=undefined
       // A newer live stroke must never be overwritten by an older tile.
-      const began=commits,valid=()=>began===commits
+      const began=commits,stackEpoch=stack.generation,valid=()=>!signal.aborted&&began===commits&&stackEpoch===stack.generation
       try{
-        await surfaces.tiles(under,plane(true),region,valid)
+        if(stack.start)await stack.refresh(region,valid)
+        if(valid())await surfaces.tiles(under,plane(true),region,valid)
         if(valid())await surfaces.tiles(retained,plane(false),region,valid)
       }catch(e){fail(e)}finally{tiling=false;wake()}
     }
@@ -235,6 +241,7 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       },
       ...(drafts?{draft:(s:Stroke)=>drafts.draft(s),revoke:()=>drafts.cancel()}:{}),
       add:(s,settled)=>{
+        nextInk=s.z+ONE
         eraser.after(()=>{
           command('stroke',s);covers.ink()
           ink.send({kind:'append',stroke:s}).catch(fail)
@@ -287,10 +294,11 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       if(!writer?.header.rev||tiling||redraw||signal.aborted)return
       const resume=await writer.park(ink)
       const backing=surfaces.detachInk(under,retained,writer.header.rev)
+      backing.runs=stack.park()
       if(resume)backing.resume=resume
       return backing
     }
-    return {parkInk,finishTiles,viewport,present:()=>{if(changed)drawView();present()},adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
+    return {stack,nextInk:()=>nextInk,parkInk,finishTiles,viewport,present:()=>{if(changed)drawView();present()},adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
       metrics:()=>({commits,edits,undos,revision,leases:surfaces.leases,frames:surfaces.frames,peak:ledger.peak,
         queue:ink.depth+Number(tiling)+Number(redraw)+Number(eraser.busy),resources:scope.count,closed:signal.aborted})}
   }catch(e){close();throw e}
