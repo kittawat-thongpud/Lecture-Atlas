@@ -13,7 +13,7 @@ import {Sequencer} from '../L2/bus.js'
 import {StorageClient} from './storage-client.js'
 
 import {packSweep,readSweep,stagedSweeps} from './erase-path.js'
-import {EditOrder} from './history.js'
+import {EditOrder,type Resume} from './history.js'
 import {extension,type Extension} from '../L1/storage/extensions.js'
 type Dirty=Token&{base:number;prev:string;bytes:number;kind:Op['kind'];mode?:Values['tools.eraser.mode'];payload?:string;stroke?:Stroke;path?:Sweep[]}
 interface Active {token:Token;checkpoints:Checkpoints;ordinal:number}
@@ -52,7 +52,8 @@ export function dispatchTarget(v:Values,hard:number){
 }
 export class CanvasStore {
   readonly order:EditOrder
-  readonly objects=new Map<string,Extension>()
+  readonly objects:Map<string,Extension>
+  private ticket:string|undefined
   private readonly owner:Scope
   readonly sequencer:Sequencer<Dirty>
   closed:Promise<void>|undefined
@@ -65,8 +66,9 @@ export class CanvasStore {
   private snapshotRev:number
   private failed=false
   private constructor(readonly channel:StorageClient,readonly header:Head,private readonly clock:Clock,
-    private readonly fail:(err:unknown)=>void,private readonly identity:()=>string){
-    this.order=new EditOrder(channel.v['runtime.limits.maxHistoryOps'])
+    private readonly fail:(err:unknown)=>void,private readonly identity:()=>string,resume?:Resume){
+    this.objects=resume?.objects??new Map()
+    this.order=resume?.order??new EditOrder(channel.v['runtime.limits.maxHistoryOps'])
     this.snapshotRev=header.snapshotRev
     this.owner=Scope.root(channel.v,clock)
     this.sequencer=new Sequencer(header.doc,this.owner,header.fence,header.rev,channel.v,clock,row=>{
@@ -87,18 +89,27 @@ export class CanvasStore {
       })
     })
   }
-  static async attach(address:Address,v:Values,now:Clock,host:Window,ink:Client,signal:AbortSignal,fail:(e:unknown)=>void,channel:StorageClient){
+  static async attach(address:Address,v:Values,now:Clock,host:Window,ink:Client,signal:AbortSignal,fail:(e:unknown)=>void,channel:StorageClient,resume?:Resume,serialHint?:number){
     try{
-      const info=await channel.send<{head:Head;count:number;proposal?:unknown}>({kind:'open',...address,v})
+      const info=await channel.send<{head:Head;count:number;proposal?:unknown;resumed?:boolean}>({kind:'open',...address,v,...(resume?{resume:resume.ticket}:{})})
       demand(!info.head.quarantine,'Read-only quarantine '+info.head.quarantine)
-      const store=new CanvasStore(channel,info.head,now,fail,()=>host.crypto.randomUUID())
-      const serial=await store.replay(ink,info.count)
+      if(resume&&!info.resumed)await ink.send({kind:'start',values:v,restart:true})
+      const store=new CanvasStore(channel,info.head,now,fail,()=>host.crypto.randomUUID(),info.resumed?resume:undefined)
+      const serial=info.resumed?serialHint!:await store.replay(ink,info.count)
       const doc=host.document
       doc.addEventListener('visibilitychange',()=>{if(doc.hidden)store.flush('hidden')},{signal})
       host.addEventListener('pagehide',()=>store.flush('pagehide'),{signal})
       signal.addEventListener('abort',()=>{store.closed=store.close();void store.closed.catch(fail)},{once:true})
-      return {store,serial,proposal:info.proposal}
+      return {store,serial,proposal:info.proposal,resumed:info.resumed}
     }catch(e){channel.stop();throw e}
+  }
+  async park(ink:Client):Promise<Resume|undefined>{
+    if(this.active||this.failed||!this.saved||ink.depth||!this.header.rev)return
+    const ticket=this.identity()
+    const order=this.order.detached(this.clock)
+    if(!(await ink.send({kind:'park',ticket})).parked)return
+    this.ticket=ticket
+    return {ticket,order,objects:this.objects}
   }
   private async replay(ink:Client,count:number){
     const ch=this.channel,v=ch.v
@@ -272,7 +283,7 @@ export class CanvasStore {
     await this.flush('close')
     demand(this.saved,'Unsaved operations retained')
     let closed=false
-    try{await this.channel.send({kind:'close'});closed=true}
+    try{await this.channel.send({kind:'close',...(this.ticket?{ticket:this.ticket}:{})});closed=true}
     finally{this.channel.stop(undefined,closed);this.owner.close()}
   }
 }

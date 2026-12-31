@@ -32,17 +32,23 @@ export class Objects{
  private readonly p
  private readonly d
  private changed=false
-
+ private readonly mountedRev
  constructor(private lib:Shelf,private v:Studio,private form:Form,private fail:Report,private tell:(s:string)=>void,private cache:import('./page-window.js').PageWindow){
   const {d,p}=lib.current();this.p=p;this.d=d
+  this.mountedRev=v.writer?.header.rev
   this.art=new Artwork(lib,v,p,cache)
   this.sel=new Selection(v,()=>p.items,new TransformPreview(v,this.art,fail),(e,x,y)=>this.adjust(e,x,y),fail,(o,next)=>{this.remember();Object.assign(o,next);this.sel.update();void this.save().catch(fail)})
  }
  private async load(){
   const g=new Bound(cfg['runtime.limits.maxIterations'],clock()+cfg['workers.ai.ink2TexTimeoutMs'],clock)
   let i:number=ZERO
-  for(;i<this.p.items.length&&g.take();i++)await this.art.load(this.p.items[i]!)
-  demand(i===this.p.items.length,'Object limit')
+  const items=this.p.items.slice()
+  for(;i<items.length&&g.take();i++){
+   if(this.v.scope.signal.aborted)return
+   await this.art.load(items[i]!)
+  }
+  if(this.v.scope.signal.aborted)return
+  demand(i===items.length,'Object limit')
   this.art.paint()
  }
  private remember(paired=false){
@@ -64,36 +70,31 @@ export class Objects{
   await this.lib.save()
  }
  private async history(back:boolean){
-  await this.ready
+  if(this.changed)await this.ready
   this.sel.clear()
   this.v.history(back?'undo':'redo')
   await this.ready
  }
- async loaded(){
-  await this.ready
-  const {v}=this
-  if(v.scope.signal.aborted)return
-  if(v.metrics().queue||v.renderPending()){
-   await new Promise<void>((ok,no)=>{
-    const end=clock()+cfg['runtime.limits.hostTimeoutMs']
-    const stop=v.services.frames.listen(v.scope,()=>{
-     if(!v.metrics().queue&&!v.renderPending()){stop();ok()}
-     else if(clock()>end){stop();no(Error('Preview still rendering. Retry save.'))}
-    })
-   })
-  }
+ async loaded(inkOnly=false){
+  if(!inkOnly)await this.ready
+  await this.v.finishTiles()
  }
  async flush(turn=false){
   const {v}=this
   this.sel.cancelActive()
+  const initial=v.metrics(),rev=v.writer?.header.rev??initial.revision
+  const unchanged=turn&&this.d.type==='Canvas'&&rev===this.mountedRev&&!initial.commits&&!initial.edits&&this.cache.hasPoster(this.p)
+  if(!this.changed&&(this.cache.clean(this.p,rev)||unchanged)){
+   await this.loaded(true)
+   return
+  }
   await this.loaded()
   if(v.scope.signal.aborted)return
   const m=v.metrics(),revision=v.writer?.header.rev??m.revision
-  if(!this.changed&&this.cache.clean(this.p,revision))return
   const snapshot=v.covers.exportPage()
   if(m.commits||m.edits||this.changed)this.d.modified=Date.now()
   if(turn&&this.d.type==='Canvas'){
-   this.cache.defer(this.p,revision,snapshot,this.fail);this.changed=false;return
+   this.cache.defer(this.p,revision,snapshot);this.changed=false;return
   }
   const media=new Map([['preview/'+this.p.id,await asBlob(snapshot)]])
   if(this.d.type==='PDF'){
@@ -106,8 +107,9 @@ export class Objects{
  }
  mount(){
   const v=this.v,signal=v.scope.signal
+  if(this.d.type==='Canvas'&&this.p.items.length)this.art.paint()
   this.ready=this.art.background().then(()=>this.load())
-  void this.ready.catch(this.fail)
+  void this.ready.catch(e=>{if(!signal.aborted)this.fail(e)})
   if(this.d.type==='Board')this.sel.activate()
   const act=(a:string)=>{void this.action(a,'',async()=>{}).catch(this.fail)}
   if(this.d.type!=='Board'){
@@ -256,6 +258,7 @@ export class Objects{
   await this.load();this.sel.activate();this.sel.select(copies);await this.save()
  }
  private async crop(){
+  await this.ready
   let b:Box|undefined
   each(this.sel.items,o=>{
    const rect=extent(o,o.size*HALF)

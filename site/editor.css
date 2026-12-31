@@ -110,6 +110,7 @@ body>.continuous .sheet-preview :is(img,canvas){display:block;width:100%;height:
 #app.stacked:not(.solo-sheet) .studio{background:transparent}
 #app.stacked .paper{box-shadow:0 1px 6px #16244c24;outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent)}
 #app.stacked{position:relative;touch-action:none}
+.paper .loading-ink,.paper .loading-ink :is(img,canvas){position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 body>.page-curtain :is(img,canvas){display:block;width:100%;height:100%;object-fit:contain}
 #app.opening-page .studio:not(.frozen-rails){visibility:hidden}
 #app.opening-page .frozen-rails{background:transparent}

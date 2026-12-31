@@ -5,7 +5,7 @@ import {wakeDeadline} from '../../L1/scheduler.js'
 import {type Studio,type Report} from './ports.js'
 import {$} from './icons.js'
 import {freezeRails,type PageWindow} from './page-window.js'
-import {turnInk,type Location} from './turn-ink.js'
+import {turnInk,replayPageInput,type Location} from './turn-ink.js'
 
 interface Row {page:Page;top:number;bottom:number}
 export type {Location} from './turn-ink.js'
@@ -240,17 +240,7 @@ export class Continuous {
   if(!target||this.signal.aborted)return
   this.replaying=true
   try{
-   each(this.input,event=>{
-    const e=event instanceof WheelEvent?new WheelEvent(event.type,event):new PointerEvent(event.type,event)
-    Object.defineProperty(e,'timeStamp',{value:event.timeStamp})
-    if(event instanceof PointerEvent&&event.getCoalescedEvents){
-     Object.defineProperty(e,'getCoalescedEvents',{value:()=>event.getCoalescedEvents()})
-    }
-    target.dispatchEvent(e)
-   })
-   each(Array.from(this.contacts),id=>{
-    if(this.app.hasPointerCapture(id))target.setPointerCapture(id)
-   })
+   replayPageInput(this.app,target,this.input,this.contacts)
   }finally{this.replaying=false;this.input=[]}
  }
  private activate(row:Row,first?:PointerEvent){

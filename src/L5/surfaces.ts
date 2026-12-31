@@ -10,7 +10,7 @@ import {limits} from '../L1/generated/extensions.js'
 import {Client} from './transport.js'
 export interface Sheet {width:number;height:number}
 export interface Asset extends Sheet {id:string;data:ArrayBuffer;mime:'image/png'|'image/gif';box:Box}
-export interface InkBacking {under:HTMLCanvasElement;retained:HTMLCanvasElement;ratio:number;revision:number;settings:string}
+export interface InkBacking {resume?:import('./history.js').Resume;under:HTMLCanvasElement;retained:HTMLCanvasElement;ratio:number;revision:number;settings:string}
 export interface Surface {el:HTMLCanvasElement;c:CanvasRenderingContext2D;ratio:number}
 interface Stream {id:string;ring:FrameRing;surface:Surface;bounds:Box;staging:ImageData;direct:boolean}
 export class Surfaces {
@@ -103,7 +103,7 @@ export class Surfaces {
       this.ledger.count+ONE>=this.v['runtime.limits.maxCursorsPerJob'])return
     return this.canvas(full.el.dataset.layer+'-'+role,w,h)
   }
-  async tiles(dest:Surface,plane:Plane,dirty?:Box){
+  async tiles(dest:Surface,plane:Plane,dirty?:Box,valid=()=>true){
     const stamp={doc:'active',page:'current',layer:dest.el.dataset.layer!,dpr:ONE,scale:dest.ratio,theme:ONE,content:++this.generation}
     const list=plan(stamp,this.rect,this.v,this.now,dirty)
     if(!list.length)return
@@ -125,6 +125,7 @@ export class Surfaces {
         atlas.accept(epoch,tile,b,this.ledger.move(t,'transfer','main',epoch))
       }
       if(this.closed)return
+      if(!valid()){atlas.close();return}
       if(i===list.length&&atlas.publish(batch=>{
         const c=dest.c
         c.save();c.resetTransform()

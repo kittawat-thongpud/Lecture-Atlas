@@ -16,9 +16,11 @@ export function freezeRails(root:HTMLElement,app:HTMLElement){
 
 type Poster=HTMLImageElement|HTMLCanvasElement
 type Picture={img:HTMLImageElement|ImageBitmap;blob:Blob}
+type MotionSource={owner:object;ready:Promise<string>}
+const revoke=(entry:MotionSource)=>{void entry.ready.then(url=>URL.revokeObjectURL(url),()=>{})}
 type Slot={
  target?:HTMLElement;ink?:InkBacking;poster?:Poster;read?:Promise<void>;base?:Promise<HTMLCanvasElement>
- urls:Map<string,string>;media:Map<string,Promise<Picture|undefined>>;bytes:number;mediaBytes:number
+ urls:Map<string,MotionSource>;media:Map<string,Promise<Picture|undefined>>;bytes:number;mediaBytes:number
 }
 type Source={id:string;pdf:ReturnType<OpenPdf>}
 const pixels=(p:{width:number;height:number})=>p.width*p.height*RGBA
@@ -27,6 +29,39 @@ const pixels=(p:{width:number;height:number})=>p.width*p.height*RGBA
 // element displaying it. The only writer remains the active editor.
 export class PageWindow{
  private slots=new Map<Page,Slot>()
+ private suspended:{doc:import('../../L4/library/catalog.js').Entry;app:import('../application.js').Application}|undefined
+ private releaseIdle=()=>{if(this.suspended)this.close()}
+ // Returning to Library releases media, URLs, input listeners, databases and
+ // the writer. Keep only bounded, inactive ink for the last foreground file.
+ suspend(doc:import('../../L4/library/catalog.js').Entry,app:import('../application.js').Application){
+  const kept=new Map<Page,InkBacking>()
+  each(Array.from(this.slots),([p,s])=>{
+   if(s.ink?.resume){kept.set(p,s.ink);delete s.ink}
+  })
+  this.close()
+  if(!kept.size||document.hidden){
+   app.discardIdle();return
+  }
+  each(Array.from(kept),([p,b])=>{
+   const s=this.get(p);s.ink=b;s.bytes=pixels(b.under)+pixels(b.retained)
+  })
+  this.trim()
+  this.suspended={doc,app}
+  document.addEventListener('visibilitychange',this.releaseIdle)
+  window.addEventListener('pagehide',this.releaseIdle)
+ }
+ resume(doc:import('../../L4/library/catalog.js').Entry){
+  const held=this.suspended
+  if(!held)return
+  if(held.doc!==doc){this.close();return}
+  this.detach()
+  return held.app
+ }
+ private detach(){
+  document.removeEventListener('visibilitychange',this.releaseIdle)
+  window.removeEventListener('pagehide',this.releaseIdle)
+  this.suspended=undefined
+ }
  private saved=new WeakMap<Page,number>()
  private active:Page|undefined
  private source:Source|undefined
@@ -35,22 +70,28 @@ export class PageWindow{
  private epoch:number=ZERO
  private generation:number=ZERO
  private v:Values=defaults
- constructor(private lib:Shelf,private open:OpenPdf){}
+ constructor(private lib:Shelf,private open:OpenPdf,private warn:(e:unknown)=>void){}
  private get(p:Page){
   const s:Slot=this.slots.get(p)??{bytes:ZERO,mediaBytes:ZERO,urls:new Map(),media:new Map()}
   this.slots.delete(p);this.slots.set(p,s)
   return s
  }
  private releaseSlot(s:Slot){
-  each(Array.from(s.urls.values()),url=>URL.revokeObjectURL(url))
+  each(Array.from(s.urls.values()),revoke)
   s.urls.clear()
   if(s.ink){s.ink.under.width=ZERO;s.ink.retained.width=ZERO}
  }
- motion(p:Page,key:string,blob:Blob){
-  const {urls}=this.get(p)
-  const url=urls.get(key)??URL.createObjectURL(blob)
-  urls.set(key,url)
-  return url
+ motion(p:Page,key:string,blob:Blob,media:import('../transport.js').Client){
+  const {urls}=this.get(p),last=urls.get(key),owner=media.sourceOwner
+  if(last?.owner===owner)return last.ready
+  if(last)revoke(last)
+  const ready=media.send({kind:'gif-url',blob}).then(result=>{
+   if(!result.url)throw Error('Missing GIF source')
+   return result.url
+  })
+  urls.set(key,{owner,ready})
+  void ready.catch(()=>{if(urls.get(key)?.ready===ready)urls.delete(key)})
+  return ready
  }
  private trim(){
   let bytes:number=ZERO,media:number=ZERO
@@ -76,17 +117,20 @@ export class PageWindow{
  private stop:(()=>void)|undefined
  private dirty=new Map<Page,HTMLCanvasElement>()
  private pending:Promise<void>|undefined
- private since:number=ZERO
- defer(p:Page,rev:number,snapshot:HTMLCanvasElement,fail:(e:unknown)=>void){
-  // Only a replaceable projection is deferred. The stroke journal is
-  // already durable. Back-and-forth edits supersede unfinished previews.
+ private busy=false
+ interaction(active:boolean){
+  this.busy=active
+  this.stop?.();this.stop=undefined
+  if(active||!this.dirty.size)return
+  // One quiet interval after input or navigation. The WAL max wait does
+  // not apply to replaceable posters. Space limits and exit still drain.
+  const delay=Math.max(this.v['storage.persistence.previewDelayMs'],this.v['storage.persistence.journalFlushDebounceMs'])
+  this.stop=wakeDeadline(delay,()=>{void this.settle().catch(this.warn)})
+ }
+ defer(p:Page,rev:number,snapshot:HTMLCanvasElement){
   this.stored(p,rev,snapshot)
-  if(!this.dirty.size)this.since=clock()
   this.dirty.set(p,snapshot)
-  this.stop?.()
-  const remaining=this.since+this.v['storage.persistence.journalMaxWaitMs']-clock()
-  const delay=Math.max(ZERO,Math.min(remaining,this.v['storage.persistence.previewDelayMs']))
-  this.stop=wakeDeadline(delay,()=>{void this.settle().catch(fail)})
+  this.interaction(this.busy)
  }
  async barrier(turn:boolean){
   if(!turn||this.dirty.size>=TWO*(ONE+this.v['documents.pdf.nearbyPages']))return this.settle()
@@ -96,14 +140,18 @@ export class PageWindow{
  }
  private async write(){
   const batch=Array.from(this.dirty),files=new Map<string,Blob>()
-  const guard=validationSlice(clock)
-  let i:number=ZERO
-  for(;i<batch.length&&guard.take();i++){
-   const [p,c]=batch[i]!
-   files.set('preview/'+p.id,await asBlob(c))
-  }
-  if(i!==batch.length)throw Error('Page preview deadline exceeded')
-  await this.lib.save(files)
+  // Bound the synchronous traversal. A slow GPU readback on one page
+  // must not spend the next page's traversal budget. Encode one at a time.
+  let job=Promise.resolve()
+  each(batch,([p,c])=>{
+   job=job.then(async()=>{
+    if(this.dirty.get(p)!==c)return
+    const blob=await asBlob(c)
+    if(this.dirty.get(p)===c)files.set('preview/'+p.id,blob)
+   })
+  })
+  await job
+  if(files.size)await this.lib.save(files)
   each(batch,([p,c])=>{if(this.dirty.get(p)===c)this.dirty.delete(p)})
   this.trim()
  }
@@ -115,10 +163,20 @@ export class PageWindow{
    await this.pending
   }
  }
+ private async poster(file:Blob):Promise<Poster>{
+  if(typeof createImageBitmap!=='function')return image(file)
+  const canvas=document.createElement('canvas')
+  const frame=await createImageBitmap(file)
+  try{
+   canvas.width=frame.width;canvas.height=frame.height
+   canvas.getContext('2d')!.drawImage(frame,ZERO,ZERO)
+  }finally{frame.close()}
+  return canvas
+ }
  private async read(p:Page,s:Slot){
   const file=await this.lib.blob('preview/'+p.id)
   if(!file||this.slots.get(p)!==s||s.poster)return
-  const poster=await image(file)
+  const poster=await this.poster(file)
   if(this.slots.get(p)!==s)return
   if(!s.poster){s.poster=poster;s.bytes+=pixels(poster)}
  }
@@ -132,6 +190,20 @@ export class PageWindow{
   if(s.poster&&el?.isConnected&&this.slots.get(p)===s)el.replaceChildren(s.poster)
   this.trim()
  }
+ // The bitmap is a temporary backdrop, never the source for edits or export.
+ // Drop it on the first completed render, without requesting idle frames.
+ backdrop(p:Page,view:import('./ports.js').Studio){
+  if(!view.renderPending())return
+  const holder=document.createElement('div')
+  holder.className='loading-ink';holder.inert=true
+  view.root.querySelector('.paper')!.prepend(holder)
+  void this.show(p,holder).catch(()=>holder.remove())
+  const stop=view.services.frames.observe(view.scope,()=>{
+   if(view.renderPending())return
+   holder.remove();stop()
+  })
+ }
+ hasPoster(p:Page){return !!this.slots.get(p)?.poster}
  clean(p:Page,revision:number){return this.saved.get(p)===revision}
  stored(p:Page,revision:number,poster:HTMLCanvasElement){
   const s=this.get(p)
@@ -247,6 +319,7 @@ export class PageWindow{
   }finally{if(epoch===this.epoch)this.warming=false}
  }
  close(){
+  this.suspended?.app.discardIdle();this.detach()
   this.stop?.();this.stop=undefined
   this.epoch++;this.queue=[];this.warming=false
   each(Array.from(this.slots.values()),s=>this.releaseSlot(s))

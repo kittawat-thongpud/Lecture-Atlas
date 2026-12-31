@@ -26,19 +26,24 @@ export class Application {
     const scope=workspace.child('document').child('view')
     return {scope,close:()=>workspace.close()}
   }
-  // Only the next view in this same page turn may inherit idle transports.
-  // All view scopes, message handlers and document state are replaced.
+  // Only the next view of the same document may inherit idle transports.
+  // All view scopes and message handlers are replaced. Inactive ink scenes
+  // require matching single-use tickets from both workers before reuse.
   private passing=false
   private readonly renderers:Worker[]=[]
   private writer:Worker|undefined
-  async pageTurn(remount:()=>Promise<void>){
+  discardIdle(){
+    this.writer?.terminate();this.writer=undefined
+    visit(this.renderers,validationSlice(this.now),worker=>worker.terminate())
+    this.renderers.length=ZERO
+  }
+  async pageTurn(remount:()=>Promise<void>,suspend=false){
     if(this.passing)throw Error('Page already changing')
     this.passing=true
-    try{await remount()}finally{
+    let parked=false
+    try{await remount();parked=suspend}finally{
       this.passing=false
-      this.writer?.terminate();this.writer=undefined
-      visit(this.renderers,validationSlice(this.now),worker=>worker.terminate())
-      this.renderers.length=ZERO
+      if(!parked)this.discardIdle()
     }
   }
   render(v:Values,scope:Scope){

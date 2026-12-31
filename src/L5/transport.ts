@@ -50,6 +50,8 @@ export class Client {
       else entry.ok(value)
     }
   }
+  // URLs belong to the underlying worker, which can outlive a page client.
+  get sourceOwner():object{return this.worker}
   get depth(){return this.waiting.size}
   send(job:Job,transfer:Transferable[]=[],bytes:number=HEADER_BYTES):Promise<Result>{
     const cap=this.v['runtime.limits.maxIpcBytes']

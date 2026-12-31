@@ -100,7 +100,7 @@ export class Covers {
     const pct=(text:string,n:number,fallback:number)=>text.endsWith('%')?parseFloat(text)*n/PCT:fallback
     visit(Array.from(this.paper.querySelectorAll('canvas')),validationSlice(this.now),el=>{
       const id=el.dataset.layer??''
-      if(el.hidden||el.classList.contains('stationery')&&el.style.visibility==='hidden'||id.startsWith('live')||id==='transient'||id.endsWith('-scratch'))return
+      if(el.hidden||el.closest('.loading-ink')||el.classList.contains('stationery')&&el.style.visibility==='hidden'||id.startsWith('live')||id==='transient'||id.endsWith('-scratch'))return
       const s=el.style
       ctx.drawImage(el,pct(s.left,width,ZERO),pct(s.top,height,ZERO),pct(s.width,width,width),pct(s.height,height,height))
     })

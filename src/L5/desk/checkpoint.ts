@@ -53,37 +53,49 @@ export async function protect(lib:Shelf,device:Device,tell:(s:string)=>void){
   location.reload()
   return true
  }
- let busy=false,dirty=false,stop:(()=>void)|undefined,pressed=false
+ // A recovery archive touches every table and media file. Yield the optional
+ // copy to page changes and real input. The durable WAL stays independent.
+ let dirty=false,interacting=false
+ let stop:(()=>void)|undefined,cancel:(()=>void)|undefined
  const run=()=>{
-  if(!dirty||busy||pressed)return
-  busy=true;dirty=false
+  stop=undefined
+  if(!dirty||cancel||interacting)return
+  dirty=false
   const worker=new Worker('/checkpoint.mjs',{type:'module'})
+  let active=true
   const deadline=wakeDeadline(cfg['workers.ai.ink2TexTimeoutMs'],()=>finish(false))
   const finish=(ok:boolean)=>{
-   deadline();worker.terminate();busy=false
+   if(!active)return
+   active=false;deadline();worker.terminate();cancel=undefined
    if(!ok)tell('Device recovery copy unavailable. Save a backup from Library.')
    if(dirty)queue()
   }
+  // The native file is staged under a new id and only replaces the last
+  // complete copy on the final chunk. A cancelled copy can safely restart.
+  cancel=()=>{dirty=true;finish(true)}
   worker.onerror=()=>finish(false)
   worker.onmessage=async(e:MessageEvent<Chunk&{error?:string}>)=>{
    const part=e.data
+   if(!active)return
    if(part.error){finish(false);return}
    try{
     await device.recovery({...part,action:'write'})
+    if(!active)return
     if(part.last)finish(true)
     else worker.postMessage(true)
    }catch{finish(false)}
   }
  }
  const queue=()=>{
-  stop?.();dirty=true
-  stop=wakeDeadline(cfg['storage.persistence.journalMaxWaitMs'],run)
+  stop?.();stop=undefined;dirty=true
+  if(!interacting&&!cancel)stop=wakeDeadline(cfg['storage.persistence.journalMaxWaitMs'],run)
  }
  lib.saved=queue
- document.addEventListener('pointerdown',()=>{pressed=true},{capture:true,passive:true})
- const up=()=>{pressed=false;if(dirty)queue()}
- document.addEventListener('pointerup',up,true)
- document.addEventListener('pointercancel',up,true)
+ lib.interaction=active=>{
+  interacting=active
+  if(active){stop?.();stop=undefined;cancel?.()}
+  else if(dirty)queue()
+ }
  if(lib.s.docs.length)queue()
  return false
 }

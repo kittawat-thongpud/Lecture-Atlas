@@ -1,4 +1,5 @@
 import {ZERO,ONE} from '../L1/generated/registry.js'
+import {visit,validationSlice,type Clock} from '../L1/bounds.js'
 import type {Extension} from '../L1/storage/extensions.js'
 
 interface ObjectStep {swap:()=>void;paired:boolean}
@@ -8,7 +9,19 @@ export function inverse(item:Extension):Extension{
 }
 
 // Keep operation order between the ink worker's own undo stack and sealed objects.
+export interface Resume {ticket:string;order:EditOrder;objects:Map<string,Extension>}
 export class EditOrder {
+  // A detached history cannot retain a UI callback. A paired object step
+  // still has one durable ink operation in the worker's undo/redo stacks.
+  detached(now:Clock){
+    const out=new EditOrder(this.capacity)
+    const copy=(a:Entry[],b:Entry[])=>visit(a,validationSlice(now),e=>{
+      if(e==='ink'||!('swap' in e))b[b.length]=e
+      else if(e.paired)b[b.length]='ink'
+    })
+    copy(this.undo,out.undo);copy(this.redo,out.redo)
+    return out
+  }
   private readonly undo:Entry[]=[]
   private readonly redo:Entry[]=[]
   private notify:(undo:boolean,redo:boolean)=>void=()=>{}

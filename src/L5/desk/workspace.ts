@@ -36,13 +36,27 @@ export async function workspace(ports:Ports){
  }
  async function run(task:()=>Promise<void>){
   if(locked)return
-  locked=true;desk.setAttribute('aria-busy','true')
-  try{await task()}catch(e){warn(e)}finally{locked=false;desk.setAttribute('aria-busy','false')}
+  locked=true;activity();desk.setAttribute('aria-busy','true')
+  try{await task()}catch(e){warn(e)}finally{locked=false;activity();desk.setAttribute('aria-busy','false')}
  }
  function form(title:string,body:string,caption:string,fn:()=>Promise<void>){
   show(title,body,caption);apply=fn
  }
  const editor=new Editor(lib,setup,ports,form,rename,warn,tell,async task=>{if(!locked)await execute(task)})
+ // Page turns, pen strokes and gestures share one busy signal. Postpone
+ // projections and the optional device copy, never the journal.
+ const contacts=new Set<number>()
+ function activity(){
+  const active=locked||contacts.size>ZERO
+  editor.interaction(active)
+  lib.interaction?.(active)
+ }
+ document.addEventListener('pointerdown',e=>{contacts.add(e.pointerId);activity()},{capture:true,passive:true})
+ const up=(e:PointerEvent)=>{contacts.delete(e.pointerId);activity()}
+ document.addEventListener('pointerup',up,true)
+ document.addEventListener('pointercancel',up,true)
+ document.addEventListener('wheel',activity,{capture:true,passive:true})
+ window.addEventListener('blur',()=>{contacts.clear();activity()})
  document.addEventListener('applied-color',e=>{
   if(!(e.target instanceof HTMLDialogElement)||!e.target.matches('.plugin-settings'))return
   rememberColor(lib,(e as CustomEvent<string>).detail)
@@ -73,8 +87,8 @@ export async function workspace(ports:Ports){
    await editor.show()
   }else ui.draw()
  }
- async function change(fn:()=>void,browse=false){
-  await editor.leave()
+ async function change(fn:()=>void,browse=false,library=false){
+  await editor.leave(library)
   fn();document.body.classList.remove('focusPage');ui.clear()
   await lib.save()
   await draw()
@@ -176,7 +190,7 @@ export async function workspace(ports:Ports){
    case 'go':case 'browse':case 'parent':return change(()=>{
     s.mode=a==='go'?id as Mode:'library'
     if(a==='parent'||a==='go'&&id==='library')s.folder=id==='library'?'':id
-   },a==='browse')
+   },a==='browse',a==='go'&&id==='library')
    case 'open':return change(()=>{
     if(d.type==='Folder'){s.folder=d.id;s.mode='library'}
     else{

@@ -70,8 +70,12 @@ export async function mount(doc:Document,host:Window,options:Options={}){
   try{
     const worker=()=>services.render(v,scope)
     const ink=worker(),media=worker()
-    await ink.send({kind:'start',values:v})
-    await media.send({kind:'start',values:v})
+    const b=options.backing
+    const candidate=b?.settings===JSON.stringify(v)?b.resume:undefined
+    const starting=media.send({kind:'start',values:v})
+    void starting.catch(fail)
+    const initialization=ink.send({kind:'start',values:v,...(candidate?{resume:candidate.ticket}:{})})
+    void initialization.catch(fail)
     const cam=new Camera(v)
     const ledger=new Ledger(v,now,options.record)
     const width=size.width,height=size.height
@@ -82,11 +86,14 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     const hz=options.refresh??DEFAULT_HZ
     const surfaces=new Surfaces(v,now,paper,size,ledger,scope,ink,media,
       fit()*Math.min(host.devicePixelRatio,v['render.pipeline.dprCeiling']),fail)
-    const recovered=options.address?await CanvasStore.attach(options.address,v,now,host,ink,signal,fail,services.storage(v)):undefined
+    // Load storage alongside the two renderer modules on a fresh document.
+    const initialized=candidate?await initialization:undefined
+    const attaching=options.address?CanvasStore.attach(options.address,v,now,host,ink,signal,fail,services.storage(v),initialized?.resumed?candidate:undefined,initialized?.serial):undefined
+    const recovered=await attaching
+    await initialization;await starting
     const writer=recovered?.store
     // Never trust pixels for history. Reopen the authoritative writer first.
-    const b=options.backing
-    const reuse=b&&b.revision===writer?.header.rev&&b.ratio===surfaces.resolution&&
+    const reuse=b&&(!b.resume||recovered?.resumed)&&b.revision===writer?.header.rev&&b.ratio===surfaces.resolution&&
       b.under.width===Math.ceil(width*b.ratio)&&b.under.height===Math.ceil(height*b.ratio)&&
       b.settings===JSON.stringify(v)&&!b.under.getContext('2d')?.isContextLost?.()&&!b.retained.getContext('2d')?.isContextLost?.()?b:undefined
     const under=surfaces.layer('highlight',reuse?.under),liveMarker=surfaces.layer('live-highlight')
@@ -138,14 +145,32 @@ export async function mount(doc:Document,host:Window,options:Options={}){
     let revision:number=writer?.header.rev??ZERO,tiling=false,redraw=revision>ZERO&&!reuse,invalid:Box|undefined
     let commits:number=ZERO,hot:number=ZERO,edits:number=ZERO,undos:number=ZERO
     const plane=(marker:boolean):Plane=>({lo:marker?ZERO:ZERO,hi:Number.MAX_SAFE_INTEGER,marker})
-    const rebuild=async()=>{
-      if(tiling||!redraw||signal.aborted)return
+    let rendering:Promise<void>|undefined
+    const rebuild=()=>{
+      if(tiling||!redraw||signal.aborted)return rendering
+      return rendering=publishTiles()
+    }
+    const publishTiles=async()=>{
       tiling=true;redraw=false
       const region=invalid;invalid=undefined
+      // A newer live stroke must never be overwritten by an older tile.
+      const began=commits,valid=()=>began===commits
       try{
-        await surfaces.tiles(under,plane(true),region)
-        await surfaces.tiles(retained,plane(false),region)
+        await surfaces.tiles(under,plane(true),region,valid)
+        if(valid())await surfaces.tiles(retained,plane(false),region,valid)
       }catch(e){fail(e)}finally{tiling=false;wake()}
+    }
+    // A save is a barrier, not a frame subscription. Drain worker commands
+    // already in flight and await the outstanding tile publication directly.
+    const finishTiles=async()=>{
+      const bound=new Bound(v['runtime.limits.maxQueueDepth'],now()+v['runtime.limits.hostTimeoutMs'],now)
+      const cap=v['runtime.limits.maxQueueDepth']
+      for(let i:number=ZERO;i<cap&&bound.take();i++){
+        if(signal.aborted||!tiling&&!redraw&&!ink.depth)return
+        if(!tiling&&ink.depth)await ink.send({kind:'stats'})
+        await rebuild()
+      }
+      if(tiling||redraw||ink.depth)throw Error('Preview still rendering. Retry save.')
     }
     const invalidate=(box:Box)=>{
       invalid=redraw?(invalid?union(invalid,box):undefined):box
@@ -258,8 +283,14 @@ export async function mount(doc:Document,host:Window,options:Options={}){
       host.addEventListener('resize',wake,{signal})
       wake()
     }
-    const parkInk=()=>writer?.header.rev&&!tiling&&!redraw&&!signal.aborted?surfaces.detachInk(under,retained,writer.header.rev):undefined
-    return {parkInk,viewport,present:()=>{if(changed)drawView();present()},adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
+    const parkInk=async()=>{
+      if(!writer?.header.rev||tiling||redraw||signal.aborted)return
+      const resume=await writer.park(ink)
+      const backing=surfaces.detachInk(under,retained,writer.header.rev)
+      if(resume)backing.resume=resume
+      return backing
+    }
+    return {parkInk,finishTiles,viewport,present:()=>{if(changed)drawView();present()},adjust,selectionMask,renderPending:()=>redraw||tiling,history,context,covers,insert,invalidate:move,active,scope,root,ink,media,cam,ledger,surfaces,tools,reset,snapshot,writer,proposal:recovered?.proposal,services,close,settle:()=>eraser.drain(),
       metrics:()=>({commits,edits,undos,revision,leases:surfaces.leases,frames:surfaces.frames,peak:ledger.peak,
         queue:ink.depth+Number(tiling)+Number(redraw)+Number(eraser.busy),resources:scope.count,closed:signal.aborted})}
   }catch(e){close();throw e}

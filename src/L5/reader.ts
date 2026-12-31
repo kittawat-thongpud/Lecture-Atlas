@@ -58,6 +58,8 @@ export function reading(doc:Document,host:Window,openPdf:OpenPdf,now:Clock,saveP
       q.onerror=()=>no(q.error);q.onsuccess=()=>ok(q.result??{marks:[]})
     })
   }
+  let first:Promise<Reading>|undefined=load(canvasKey)
+  void first.catch(()=>{})
   let last:Stroke|undefined,changed:(()=>void)|undefined
   function commit(s:Stroke){last=s}
   function moved(){changed?.()}
@@ -65,7 +67,7 @@ export function reading(doc:Document,host:Window,openPdf:OpenPdf,now:Clock,saveP
     const {root,scope,cam}=view,v=view.snapshot.effective,signal=scope.signal
     const get=<T extends HTMLElement=HTMLElement>(el:HTMLElement,s:string)=>el.querySelector<T>(s)!
     const dock=get(root,'.dock'),header=get(root,'header')
-    const canvas=await load(canvasKey)
+    const canvas=await (first??load(canvasKey));first=undefined
     const tools=orderTools(dock,canvas.order??[],now)
     if(canvas.last){restore(cam,canvas.last);view.invalidate()}
     root.append(doc.querySelector<HTMLTemplateElement>('#reader')!.content.cloneNode(true))

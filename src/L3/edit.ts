@@ -1,5 +1,5 @@
 import {type Clock,Bound,visit} from '../L1/bounds.js'
-import {type Values,ZERO,ONE,TWO,HALF,EDGE_CELL,SEGMENT_RUN,STRIDE} from '../L1/generated/registry.js'
+import {type Values,ZERO,ONE,TWO,HALF,EDGE_CELL,SEGMENT_RUN,STRIDE,INK_CHUNK,HEADER_BYTES} from '../L1/generated/registry.js'
 import {type Stroke,type Point,point,footprint} from './ink.js'
 import {type Box,type Chunk,RTree,box,union,margin} from './rtree.js'
 import {type Sweep,narrow,crossing} from './geometry.js'
@@ -57,6 +57,10 @@ export class Scene {
     this.tree=new RTree(v,now)
     this.objects=new LayerStack(v,now)
   }
+  // Conservative parking charge. Include padded slabs, tree entries and edit
+  // history, even after undo. Never walk a whole scene during a page turn.
+  private allocated:number=ZERO
+  get cacheCharge(){return this.allocated}
   get count(){return this.visible.size}
   get nextZ(){return this.latest+ONE}
   get(id:string){return this.visible.get(id)}
@@ -76,6 +80,7 @@ export class Scene {
       let i=p*size
       for(;i<stop&&batch.take();i++){
         const c=patches[i]!,value=forward?c.after:c.before
+        if(forward&&value&&value.source!==c.before?.source)this.allocated+=value.source.chunks.length*INK_CHUNK*STRIDE+HEADER_BYTES
         if(value)next.set(c.id,value)
         else next.delete(c.id)
       }
@@ -88,6 +93,7 @@ export class Scene {
   private commit(d:Delta){
     const v=this.v,max=v['runtime.limits.maxHistoryBytes']
     if(d.bytes>max)throw Error('Edit exceeds history')
+    this.allocated+=d.bytes+d.changes.length*HEADER_BYTES
     this.changeSet(d,true)
     this.future.length=ZERO
     const limit=this.past.length,g=new Bound(limit,this.now()+v['runtime.limits.hostTimeoutMs'],this.now)

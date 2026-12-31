@@ -1,4 +1,4 @@
-import {ZERO,ONE,RGBA} from '../../L1/generated/registry.js'
+import {ZERO,ONE,HALF,RGBA,defaults} from '../../L1/generated/registry.js'
 import {Camera} from '../../L3/camera.js'
 import {InkPool,LiveInk} from '../../L3/ink.js'
 import {union,type Box} from '../../L3/rtree.js'
@@ -78,4 +78,68 @@ export function turnInk(parent:HTMLElement,view:Studio,page:Page,where:Location)
    if(e.type==='pointerup')active=undefined
   }catch{close()} // The buffered input remains authoritative even under memory pressure.
  }}
+}
+
+export function replayPageInput(app:HTMLElement,target:HTMLElement,events:(PointerEvent|WheelEvent)[],contacts:Set<number>){
+ each(events,event=>{
+  const e=event instanceof WheelEvent?new WheelEvent(event.type,event):new PointerEvent(event.type,event)
+  Object.defineProperty(e,'timeStamp',{value:event.timeStamp})
+  if(event instanceof PointerEvent&&event.getCoalescedEvents){
+   Object.defineProperty(e,'getCoalescedEvents',{value:()=>event.getCoalescedEvents()})
+  }
+  target.dispatchEvent(e)
+ })
+ each(Array.from(contacts),id=>{
+  if(app.hasPointerCapture(id))target.setPointerCapture(id)
+ })
+}
+
+// A click on a page thumbnail or opening a file bypasses Continuous.down.
+// Keep contacts on the stable app root until the destination owns the pen.
+export function openingPen(app:HTMLElement,page:Page,prior:Studio|undefined,rails:HTMLElement|undefined){
+ const life=new AbortController(),options={capture:true,signal:life.signal}
+ const layer=document.createElement('div')
+ layer.className='continuous'
+ const events:PointerEvent[]=[],contacts=new Set<number>()
+ const limit=(prior?.snapshot.effective??defaults)['runtime.limits.maxIterations']
+ let overlay:ReturnType<typeof turnInk>
+ const reset=()=>{layer.remove();events.length=ZERO;contacts.clear();overlay?.close();overlay=undefined}
+ const capture=(e:PointerEvent)=>{
+  if(e.pointerType!=='pen')return
+  if(e.type==='pointerdown'){
+   if(e.button!==ZERO||document.querySelector('dialog:modal')||app.inert)return
+   if(e.target!==app&&!(e.target as Element).matches('.lui-ink'))return
+   let hit=false
+   if(rails)each(Array.from(rails.children),el=>{
+    const b=el.getBoundingClientRect()
+    if(e.clientX>=b.left&&e.clientX<=b.right&&e.clientY>=b.top&&e.clientY<=b.bottom)hit=true
+   })
+   if(hit)return
+   contacts.add(e.pointerId)
+   if(e.isTrusted)app.setPointerCapture(e.pointerId)
+   if(prior&&!overlay){
+    const zoom=Math.min(innerWidth/page.w,innerHeight/page.h)
+    app.before(layer)
+    try{overlay=turnInk(layer,prior,page,{zoom,x:(innerWidth-page.w*zoom)*HALF,y:(innerHeight-page.h*zoom)*HALF})}
+    catch{/* Recording remains available if the transient surface cannot fit. */}
+   }
+  }
+  if(!contacts.has(e.pointerId))return
+  e.stopImmediatePropagation()
+  if(events.length>=limit){reset();life.abort();return}
+  add(events,e,limit)
+  overlay?.feed(e)
+  if(e.type==='pointerup'||e.type==='pointercancel')contacts.delete(e.pointerId)
+ }
+ each(['pointerdown','pointermove','pointerup','pointercancel'] as const,k=>app.addEventListener(k,capture,options))
+ window.addEventListener('blur',reset,options)
+ return (view?:Studio)=>{
+  life.abort()
+  const target=view?.root.querySelector<HTMLElement>('.lui-ink')
+  try{
+   if(target&&events.length&&!document.querySelector('dialog:modal')){
+    replayPageInput(app,target,events,contacts);view?.present()
+   }
+  }finally{reset()}
+ }
 }

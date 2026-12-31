@@ -1,6 +1,6 @@
 import {yieldWorker} from '../L1/scheduler.js'
 import {preview as decodePng,type Preview} from './png.js'
-import {type Values,ZERO,ONE,defaults,STRIDE} from '../L1/generated/registry.js'
+import {type Values,ZERO,ONE,TWO,defaults,STRIDE} from '../L1/generated/registry.js'
 import {type Clock,validationSlice,visit,Bound} from '../L1/bounds.js'
 import type {Shape,Transform} from './edit.js'
 import {maskBytes} from './point-mask.js'
@@ -14,7 +14,8 @@ export type Job=
  | {kind:'selectionMask';ids:string[]}
  | {kind:'adjust';edit:Transform;refreshSelection?:boolean}
  | {kind:'region';box:Box}
- | {kind:'start';values:Values;restart?:boolean}
+ | {kind:'start';values:Values;restart?:boolean;resume?:string}
+ | {kind:'park';ticket:string}
  // Ownership transfer of packed initial strokes. Do not retain these after send.
  | {kind:'seed';batch:Stroke[];replay?:boolean}
  | {kind:'append';stroke:Stroke}
@@ -23,10 +24,11 @@ export type Job=
  | {kind:'undo'|'redo'|'stats'}
  | {kind:'tile';tile:Tile;epoch:number;plane:Plane}
  | {kind:'png';src:Preview}
+ | {kind:'gif-url';blob:Blob}
  | {kind:'open';id:string;options:ImageDecoderInit}
  | {kind:'decode';id:string;frameIndex:number}
  | {kind:'close';id:string}
-export interface Result {shapes?:Shape[];error?:string;bitmap?:ImageBitmap;frame?:VideoFrame;lost?:boolean;count?:number;dirty?:Box;affected?:number;renders?:number;edits?:number;inverted?:boolean}
+export interface Result {url?:string;resumed?:boolean;serial?:number;parked?:boolean;shapes?:Shape[];error?:string;bitmap?:ImageBitmap;frame?:VideoFrame;lost?:boolean;count?:number;dirty?:Box;affected?:number;renders?:number;edits?:number;inverted?:boolean}
 export interface Channel {
   onmessage:((e:MessageEvent<{id:number;job:Job}>)=>void)|null
   postMessage(r:{id:number;value:Result},transfer:Transferable[]):void
@@ -34,12 +36,26 @@ export interface Channel {
 export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>OffscreenCanvas,decoder:DecoderFactory){
   let cfg:Values=defaults
   let ink:InkWorker|undefined,media:DecoderWorker|undefined
+  // Only the ink transport may hold inactive scenes. No active gesture,
+  // decoder, tile bitmap or live view survives the handoff.
+  const parked=new Map<string,InkWorker>()
   let bitmap:ImageBitmap|undefined,last:ReturnType<InkWorker['remove']>
   let preview:ReturnType<InkWorker['scene']['prepareErase']>|undefined
   let hidden=new Set<string>()
   let swept:number=ZERO
   async function run(job:Job):Promise<Result>{
     switch(job.kind){
+      case 'park':{
+        const limit=cfg['runtime.limits.maxHistoryBytes'],capacity=cfg['documents.pdf.nearbyPages']*TWO
+        if(!ink||preview||!capacity||ink.scene.cacheCharge>limit)return {parked:false}
+        let used=ink.scene.cacheCharge
+        visit(Array.from(parked.values()),validationSlice(now),item=>{used+=item.scene.cacheCharge})
+        visit(Array.from(parked),validationSlice(now),([key,item])=>{
+          if(parked.size>=capacity||used>limit){parked.delete(key);used-=item.scene.cacheCharge}
+        })
+        parked.set(job.ticket,ink);ink=undefined
+        return {parked:true}
+      }
       case 'start':
         if(job.restart){
           media?.dispose()
@@ -47,9 +63,16 @@ export function serve(channel:Channel,now:Clock,make:(w:number,h:number)=>Offscr
           preview=undefined;swept=ZERO;hidden.clear()
         }else if(ink||media)throw Error('Worker already started')
         cfg=job.values
-        ink=new InkWorker(job.values,now,{make,output:(_t,_epoch,image)=>{bitmap=image},lost:()=>{bitmap=undefined}})
+        const cached=job.resume&&parked.get(job.resume)
+        if(job.resume)parked.delete(job.resume)
+        ink=cached||new InkWorker(job.values,now,{make,output:(_t,_epoch,image)=>{bitmap=image},lost:()=>{bitmap=undefined}})
         media=new DecoderWorker(job.values,decoder,now)
-        return {}
+        return cached?{resumed:true,serial:cached.scene.nextZ}:{}
+      case 'gif-url':
+        // The Blob is an immutable handle. Android WebView can block the
+        // calling thread on IPC when registering it with the browser.
+        if(!(job.blob instanceof Blob)||job.blob.type!=='image/gif')throw Error('Expected a GIF')
+        return {url:URL.createObjectURL(job.blob)}
       case 'png':{
         const image=await decodePng(job.src,cfg,now)
         return {bitmap:await createImageBitmap(image)}

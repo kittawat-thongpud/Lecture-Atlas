@@ -5,6 +5,8 @@ import {type Row,type Head,type Draft,type Ack,type Ref,key,check,same} from './
 
 interface Block {hash:string;size:number}
 interface Snapshot {doc:string;rev:number;last:string;blocks:Block[];checksum:string}
+// One-use handoff of already verified bytes to the ink replay cursor.
+type Handoff=Map<number,ArrayBuffer>
 export interface Recovery {head:Head;rows:Row[];proposal?:Draft}
 export async function asset(store:Workspace,ref:Ref){
   const data=await store.read<ArrayBuffer>('assets',key(ref))
@@ -63,24 +65,26 @@ interface StrokePacket {meta:string;points:number;data:ArrayBuffer}
 export type ReplayPacket={single:Row}|{strokes:StrokePacket[]}
 // Bound the wire size and the padded channels allocated on the receiving side.
 // Edits and multipart strokes retain their original order on the single command path.
-export async function replayPacket(store:Workspace,doc:string,rows:Row[],start:number):Promise<ReplayPacket>{
+export async function replayPacket(store:Workspace,doc:string,rows:Row[],start:number,transfer?:Handoff):Promise<ReplayPacket>{
   demand(natural(start)&&start<rows.length,'Replay cursor')
   const v=store.v,limit=Math.min(rows.length,start+v['storage.persistence.journalMaxDirtyOps'],start+v['runtime.limits.maxQueueDepth'])
   const budget=validationSlice(store.now)
   let end=start,bytes:number=HEADER_BYTES
   for(;end<limit&&budget.take();end++){
     const op=rows[end]!.op
-    if(op.kind!=='stroke'||op.chunks.length!==ONE)break
+    if(op.kind!=='stroke'||op.chunks.length!==ONE||!!transfer?.has(start)!==!!transfer?.has(end))break
     bytes+=Math.ceil(op.points/INK_CHUNK)*INK_CHUNK*STRIDE+op.meta.length*U32+HEADER_BYTES
     if(bytes>v['runtime.limits.maxIpcBytes'])break
   }
   if(end===start)return {single:rows[start]!}
-  const {assets}=await readBatch(store,doc,rows,start,end,false),strokes:StrokePacket[]=[]
+  const assets=transfer?.has(start)?undefined:(await readBatch(store,doc,rows,start,end,false)).assets
+  const strokes:StrokePacket[]=[]
   const slice=validationSlice(store.now)
   let i=start
   for(;i<end&&slice.take();i++){
     const {meta,points,chunks}=rows[i]!.op
-    const data=await verifiedAsset(store,chunks[ZERO]!,assets[i-start]?.result)
+    const data=transfer?.get(i)??await verifiedAsset(store,chunks[ZERO]!,assets?.[i-start]?.result)
+    transfer?.delete(i)
     strokes[i-start]={meta,points,data}
   }
   demand(i===end,'Replay transfer deadline')
@@ -99,7 +103,8 @@ async function verifyRow(store:Workspace,row:Row,doc:string,rev:number,prev:stri
   }
   demand(i===op.chunks.length,'Asset budget')
 }
-async function restore(store:Workspace,h:Head){
+async function restore(store:Workspace,h:Head,transfer?:Handoff){
+  let room=store.v['runtime.limits.maxIpcBytes']
   const v=store.v,max=v['storage.persistence.maxJournalRecoveryOps'],diff=h.rev-h.snapshotRev
   demand(natural(h.rev)&&natural(h.snapshotRev)&&natural(diff)&&diff<=max&&h.rev<=v['storage.import.maxRows'],'Replay overflow')
   const rows=await readBlocks(store,h)
@@ -115,15 +120,30 @@ async function restore(store:Workspace,h:Head){
       visit(list,validationSlice(store.now),e=>{rows[rows.length]=e})
     }
     const batch=await readBatch(store,h.doc,rows,start,end,true)
-    const chunk=validationSlice(store.now)
+    // Bound in-flight checks by the same receipt batch. Observe all failures,
+    // then consume in revision order. Multipart reads remain serial.
+    const checks:Promise<unknown>[]=[],chunk=validationSlice(store.now)
     let i=start
     for(;i<end&&chunk.take();i++){
-      const row=rows[i]!
-      await verifyRow(store,row,h.doc,i+ONE,prev,batch.requests[i-start]!.result,batch.assets[i-start])
+      const row=rows[i]!,at=i-start,asset=batch.assets[at]
+      const checked=verifyRow(store,row,h.doc,i+ONE,prev,batch.requests[at]!.result,asset)
+      if(asset||!row.op.chunks.length)checks[at]=checked.catch(error=>({error}))
+      else await checked
       bytes+=encode(JSON.stringify(row)).length
       demand(bytes<=v['storage.persistence.cacheBytes'],'Recovery capacity')
       prev=row.op.opId
     }
+    const consume=validationSlice(store.now)
+    let j=start
+    for(;j<i&&consume.take();j++){
+      const failure=await checks[j-start] as {error:unknown}|undefined
+      if(failure)throw failure.error
+      const data=batch.assets[j-start]?.result
+      if(transfer&&data&&rows[j]!.op.kind==='stroke'&&data.byteLength<=room&&transfer.size<v['runtime.limits.maxIterations']){
+        transfer.set(j,data);room-=data.byteLength
+      }
+    }
+    if(j!==i)throw new ReplayBudget('Handoff budget')
     if(i!==end)throw new ReplayBudget('Verification budget')
   }
   if(n!==batches||store.now()>=g.deadline)throw new ReplayBudget('Replay budget exhausted')
@@ -131,10 +151,10 @@ async function restore(store:Workspace,h:Head){
   return rows
 }
 import {verifyExtensions} from './extensions.js'
-export async function recover(store:Workspace,h:Head):Promise<Recovery>{
+export async function recover(store:Workspace,h:Head,transfer?:Handoff):Promise<Recovery>{
   if(h.quarantine)return {head:h,rows:[]}
   let rows:Row[]
-  try{rows=await restore(store,h);await verifyExtensions(store,h.doc,rows)}
+  try{rows=await restore(store,h,transfer);await verifyExtensions(store,h.doc,rows)}
   catch(e){
     // A deadline failure rejects the open. Never mark intact data as corrupt.
     if(e instanceof ReplayBudget)throw e

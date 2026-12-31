@@ -106,12 +106,22 @@ export class Wal {
         const prior=await s.get<IDBValidKey>('projections',position)
         const range=IDBKeyRange.bound(prior??[slot,h.doc],[slot,h.doc,h.fence],true,true)
         const keys=await answer(s.table('assets').getAllKeys(range,limit))
+        // Fire receipt lookups in the same bounded transaction. Serial
+        // round trips per committed stroke stall WebView page activation.
+        const receipts:IDBRequest<Ack|undefined>[]=[]
+        if(slot==='asset'&&keys.length){
+          visit(keys,validationSlice(store.now),k=>{
+            const [,,,id]=k as IDBValidKey[]
+            receipts[receipts.length]=s.table('receipts').get([h.doc,id!])
+          })
+          await answer(receipts[receipts.length-ONE]!)
+        }
         const cursor=validationSlice(store.now)
         let i:number=ZERO
         for(;i<keys.length&&cursor.take();i++){
           const k=keys[i] as IDBValidKey[]
           const [,,fence,id,generation]=k
-          if(slot==='asset'?await s.get('receipts',[h.doc,id!]):d&&d.fence===fence&&d.opId===id&&d.generation===generation)continue
+          if(slot==='asset'?receipts[i]!.result:d&&d.fence===fence&&d.opId===id&&d.generation===generation)continue
           await s.remove('assets',k);removed++
         }
         if(i&&i===limit)await s.set('projections',position,keys[i-ONE])

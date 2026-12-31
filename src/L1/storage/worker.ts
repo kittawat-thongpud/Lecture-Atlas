@@ -11,7 +11,7 @@ export type Job=
   |{kind:'private-read';id:string;key:string}
   |{kind:'private-write';id:string;mutation:Mutation}
   |{kind:'sticker';collection:string;id:string;bytes:ArrayBuffer;mime:string}
-  |{kind:'open';workspace:string;doc:string;v:Values}
+  |{kind:'open';workspace:string;doc:string;v:Values;resume?:string}
   |{kind:'import';pkg:Package}
   |{kind:'package';source:string}
   |{kind:'stage';token:Token;ordinal:number;offset:number;data:ArrayBuffer;slot:Ref['slot']}
@@ -23,13 +23,16 @@ export type Job=
   |{kind:'asset';ref:Ref}
   |{kind:'row'|'replay';index:number}
   |{kind:'export';table:Table;after?:IDBValidKey}
-  |{kind:'close'|'status'|'compact'}
+  |{kind:'close';ticket?:string}
+  |{kind:'status'|'compact'}
 interface Channel{
   onmessage:((e:MessageEvent<{id:number;job:Job}>)=>void)|null
   postMessage(data:unknown,transfer:Transferable[]):void
 }
 export class Authority {
+  private parked=new Map<string,{name:string;head:Head}>()
   private writer:Wal|undefined
+  private transfer=new Map<number,ArrayBuffer>()
   private snapshot:Recovery|undefined
   private current:Head|undefined
   constructor(private readonly factory:IDBFactory,private readonly subtle:SubtleCrypto,private readonly now:Clock){}
@@ -40,10 +43,17 @@ export class Authority {
       const writer=new Wal(db)
       this.writer=writer
       const header=await writer.acquire(job.doc)
-      const snap:Recovery=job.doc===catalogDoc?{head:header,rows:[]}:await recover(db,header)
+      // A ticket exists only after a successful close in this same worker.
+      // Always reacquire the fence. Another writer, a changed head, quarantine,
+      // or an evicted ticket must go through the full integrity/replay path.
+      const saved=job.resume?this.parked.get(job.resume):undefined,b=saved?.head
+      if(job.resume)this.parked.delete(job.resume)
+      const resumed=!!b&&saved?.name===db.db.name&&!header.quarantine&&b.doc===header.doc&&b.epoch===header.epoch&&
+        b.rev===header.rev&&b.last===header.last&&b.snapshotRev===header.snapshotRev&&b.fence+ONE===header.fence
+      const snap:Recovery=resumed||job.doc===catalogDoc?{head:header,rows:[]}:await recover(db,header,this.transfer)
       this.current=snap.head;this.snapshot=snap
-      if(!snap.head.quarantine)await writer.collect(snap.head)
-      return {head:snap.head,count:snap.rows.length,proposal:snap.proposal}
+      if(!resumed&&!snap.head.quarantine)await writer.collect(snap.head)
+      return {head:snap.head,count:snap.rows.length,proposal:snap.proposal,resumed}
     }
     const w=this.writer,h=this.current
     demand(w&&h,'Writer unavailable')
@@ -89,7 +99,7 @@ export class Authority {
       }
       case 'receipt':return db.read('receipts',[h.doc,job.opId])
       case 'status':return h
-      case 'replay':return replayPacket(db,h.doc,this.snapshot!.rows,job.index)
+      case 'replay':return replayPacket(db,h.doc,this.snapshot!.rows,job.index,this.transfer)
       case 'row':
         demand(natural(job.index)&&job.index<this.snapshot!.rows.length,'Replay cursor')
         return this.snapshot!.rows[job.index]
@@ -101,7 +111,12 @@ export class Authority {
           return cursor?{key:cursor.key,value:cursor.value}:null
         },false)
       }
-      case 'close':db.close();this.writer=undefined;this.current=undefined;this.snapshot=undefined;return
+      case 'close':
+        if(job.ticket&&!h.quarantine&&!this.snapshot?.proposal&&h.doc!==catalogDoc){
+          if(this.parked.size>=db.v['runtime.limits.maxQueueDepth'])this.parked.delete(this.parked.keys().next().value!)
+          this.parked.set(job.ticket,{name:db.db.name,head:{...h}})
+        }
+        this.transfer.clear();db.close();this.writer=undefined;this.current=undefined;this.snapshot=undefined;return
     }
   }
 }

@@ -85,7 +85,7 @@ export class Artwork{
   // blending that entire sheet under the same visible GIFs a second time.
   let ready=this.postersOnly
   if(ready)each(Array.from(this.live.values()),el=>{
-   if(!el.hidden&&el.hasAttribute('src')&&(!el.complete||!el.naturalWidth))ready=false
+   if(!el.hidden&&(!el.dataset.src||el.hasAttribute('src')&&(!el.complete||!el.naturalWidth)))ready=false
   })
   this.layer.style.visibility=ready?'hidden':''
  }
@@ -105,7 +105,9 @@ export class Artwork{
   if(!p.background&&p.rule==='Plain'){this.bg.style.visibility='hidden';return}
   const ctx=this.bg.getContext('2d')!
   if(p.background){
-   const img=(await this.cache.picture(p,p.background))!.img
+   const picture=await this.cache.picture(p,p.background)
+   if(this.view.scope.signal.aborted)return
+   const img=picture!.img
    const scale=p.fit==='cover'?Math.max(p.w/img.width,p.h/img.height):Math.min(p.w/img.width,p.h/img.height)
    const w=img.width*scale,h=img.height*scale,ax=p.anchor?.includes('left')?ZERO:p.anchor?.includes('right')?ONE:HALF,ay=p.anchor?.includes('top')?ZERO:p.anchor?.includes('bottom')?ONE:HALF
    if(p.fit==='repeat'){ctx.fillStyle=ctx.createPattern(img,'repeat')!;ctx.fillRect(ZERO,ZERO,p.w,p.h)}
@@ -140,16 +142,24 @@ export class Artwork{
     this.images.set(o.id,await strip(this.lib,o,image));return
    }
    const src=ref&&!ref.trash?'preview/'+this.lib.pageOf(ref,o.page).id:o.url
+   const original=o.url
    const picture=src&&(ref?await this.lib.blob(src).then(async blob=>blob&&{blob,img:await image(blob)}):await this.cache.picture(this.p,src))
-   if(picture&&!this.view.scope.signal.aborted){
+   if(picture&&!this.view.scope.signal.aborted&&o.url===original&&this.p.items.includes(o)){
     const {blob,img}=picture
     this.images.set(o.id,img)
     if(blob.type==='image/gif'&&o.kind==='Image'&&o.url){
-     const el=new Image(),url=this.cache.motion(this.p,o.url,blob)
+     const el=new Image()
+     el.decoding='async'
      this.live.set(o.id,el)
      el.onload=el.onerror=()=>this.updatePosters()
-     el.dataset.src=url;el.className='animated';this.layer.parentElement?.append(el)
-     this.observer.observe(el)
+     el.className='animated';this.layer.parentElement?.append(el)
+     // A still is already available for input, printing and saving. Never
+     // hold any of those operations on the animation URL.
+     void this.cache.motion(this.p,o.url,blob,this.view.media).then(url=>{
+      if(this.view.scope.signal.aborted||this.live.get(o.id)!==el)return
+      el.dataset.src=url
+      this.observer.observe(el)
+     },()=>{if(this.live.get(o.id)===el)this.updatePosters()})
     }
    }
   }
@@ -211,7 +221,7 @@ export class Artwork{
     c.drawImage(img,ZERO,ZERO,o.w,o.h)
     if(live&&!target)Object.assign(live.style,{width:o.w+'px',height:o.h+'px',transform:'translate('+o.x+'px,'+o.y+'px) rotate('+o.angle+'deg)'})
    }else if(o.kind==='Text'||o.kind==='Equation')text(c,o)
-   else shape(c,o)
+   else if(o.kind!=='Image')shape(c,o)
    c.restore()
   })
   if(region)c.restore()

@@ -53,6 +53,7 @@ export const shelfKey='desk-v1'
 export const defaultAccent='#315fd6'
 export class Shelf {
  saved? :()=>void
+ interaction? :(active:boolean)=>void
  clipboardId=''
  private pending:Promise<void>=Promise.resolve()
  private revision:number
